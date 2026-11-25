@@ -20,6 +20,7 @@ const I18N = {
     err_fields: 'Completează ID-ul evenimentului și codul de 6 cifre.', err_manifest: 'Nu s-a putut descărca lista offline.',
     cam_denied: 'Camera nu este disponibilă. Folosește codul manual.', cam_starting: 'Se pornește camera…',
     session_expired: 'Sesiune expirată. Autentifică-te din nou.', lang_btn: 'EN',
+    seat_at: 'Rând {row} · Loc {n}', seat_raw: 'Loc {id}', seat_vip: 'VIP', seat_wheelchair: 'Loc pentru scaun cu rotile',
   },
   en: {
     skip: 'Skip to content', logout: 'Log out', login_title: 'Staff login', event_id: 'Event ID',
@@ -33,6 +34,7 @@ const I18N = {
     err_fields: 'Enter the event ID and the 6-digit code.', err_manifest: 'Could not download the offline list.',
     cam_denied: 'Camera unavailable. Use the manual code.', cam_starting: 'Starting camera…',
     session_expired: 'Session expired. Please log in again.', lang_btn: 'RO',
+    seat_at: 'Row {row} · Seat {n}', seat_raw: 'Seat {id}', seat_vip: 'VIP', seat_wheelchair: 'Wheelchair space',
   },
 };
 let lang = 'ro';
@@ -52,7 +54,8 @@ function applyLang() {
 }
 
 // ---------- state ----------
-const state = { session: null, eventId: null, eventName: '', total: 0, admitted: 0, conflicts: 0, pending: 0, keyObj: null };
+// seats / seatTypes: reserved seating only, ticket id -> "E7" and ticket id -> "vip" | "wheelchair" (from the manifest, kept for offline use)
+const state = { session: null, eventId: null, eventName: '', total: 0, admitted: 0, conflicts: 0, pending: 0, keyObj: null, seats: {}, seatTypes: {} };
 let db = null;
 let deviceId = null;
 
@@ -152,12 +155,34 @@ function hhmm(iso) {
   if (isNaN(d.getTime())) return '';
   return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
 }
-function showResult(result, firstScannedAt, offline) {
+// The seat of a ticket (reserved seating only). `info` is the online answer's seat_info {row, number, type}, `id` the plain
+// seat id "E7" (online `seat`, or the manifest label offline). Returns null for general admission: no seat line is shown.
+const SEAT_RE = /^([A-Z]{1,2})([0-9]{1,3})$/;
+function seatFrom(info, id, type) {
+  if (info && typeof info.row === 'string' && Number.isInteger(info.number)) return { row: info.row, n: info.number, type: info.type || type || 'standard' };
+  if (typeof id !== 'string' || !id) return null;
+  const m = SEAT_RE.exec(id);
+  return m ? { row: m[1], n: Number(m[2]), type: type || 'standard' } : { raw: id.slice(0, 12), type: type || 'standard' };
+}
+function showSeat(seat) {
+  const box = $('result-seat');
+  if (!box) return; // an older cached index.html without the seat line
+  const kind = $('result-seat-kind');
+  $('result').setAttribute('aria-describedby', seat ? 'result-seat result-sub' : 'result-sub');
+  if (!seat) { box.hidden = true; $('result-seat-main').textContent = ''; kind.textContent = ''; kind.hidden = true; return; }
+  $('result-seat-main').textContent = seat.raw ? t('seat_raw', { id: seat.raw }) : t('seat_at', { row: seat.row, n: seat.n });
+  const mark = seat.type === 'vip' ? '★ ' + t('seat_vip') : seat.type === 'wheelchair' ? '♿ ' + t('seat_wheelchair') : '';
+  kind.textContent = mark;
+  kind.hidden = !mark;
+  box.hidden = false;
+}
+function showResult(result, firstScannedAt, offline, seat) {
   const known = ['accepted', 'duplicate', 'forged', 'wrong_event', 'void'];
   const r = known.includes(result) ? result : 'forged';
   const cls = r === 'accepted' ? 'accepted' : r === 'duplicate' ? 'duplicate' : 'rejected';
   const el = $('result');
   el.className = 'result ' + cls;
+  showSeat(r === 'forged' || r === 'wrong_event' ? null : seat);
   $('result-icon').textContent = r === 'accepted' ? '✓' : r === 'duplicate' ? '!' : '✕';
   $('result-title').textContent = t(r);
   let sub = '';
@@ -203,7 +228,13 @@ async function handleToken(raw) {
             await usedPut(String(d.ticket_id).toLowerCase(), prev || { at: d.first_scanned_at || scannedAt });
             await refreshCounter();
           }
-          showResult(d.result, d.first_scanned_at, false);
+          const seat = seatFrom(d.seat_info, d.seat, d.seat_info && d.seat_info.type);
+          if (seat && d.ticket_id && d.seat) { // a ticket sold after the list was downloaded: remember its seat for offline use
+            const tid = String(d.ticket_id).toLowerCase();
+            state.seats[tid] = d.seat;
+            if (seat.type !== 'standard') state.seatTypes[tid] = seat.type;
+          }
+          showResult(d.result, d.first_scanned_at, false, seat);
           return;
         }
         // 4xx/5xx without a scan answer: fall through to offline verification
@@ -219,12 +250,13 @@ async function offlineScan(token, scannedAt) {
   if (!state.keyObj) { showResult('forged', null, true); return; }
   const id = await verifyToken(state.keyObj, token);
   if (!id) { showResult('forged', null, true); return; } // cannot tell forged from wrong_event offline
+  const seat = seatFrom(null, state.seats[id], state.seatTypes[id]); // from the downloaded list: works with no connection
   const prev = await usedGet(id);
-  if (prev) { showResult('duplicate', prev.at, true); return; }
+  if (prev) { showResult('duplicate', prev.at, true, seat); return; }
   await usedPut(id, { at: scannedAt });
   await queueAdd({ token, scanned_at: scannedAt });
   await refreshCounter();
-  showResult('accepted', null, true);
+  showResult('accepted', null, true, seat);
   scheduleSync(0);
 }
 
@@ -315,14 +347,26 @@ async function loadManifest() {
   if (!res.ok || !res.data || !res.data.event_key_b64) return false;
   state.keyObj = await importEventKey(res.data.event_key_b64);
   state.total = Array.isArray(res.data.ticket_ids) ? res.data.ticket_ids.length : 0;
+  const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
+  state.seats = plain(res.data.seats); // reserved seating: ticket id -> "E7" (general admission: absent, so no seat line)
+  state.seatTypes = plain(res.data.seat_types); // ticket id -> "vip" | "wheelchair" (standard seats are not listed)
   await metaSet('event_key_b64', res.data.event_key_b64);
   await metaSet('total', state.total);
+  await metaSet('seats', state.seats);
+  await metaSet('seat_types', state.seatTypes);
   return true;
+}
+// Tickets sold after the first download only get a seat offline once the list is fetched again: do it when the connection returns.
+async function refreshManifest() {
+  if (!state.session || !db || !navigator.onLine) return;
+  try { if (await loadManifest()) await refreshCounter(); } catch (e) { /* the list we have stays in use */ }
 }
 async function enterScanner() {
   db = await openDb(state.eventId);
   state.conflicts = (await metaGet('conflicts')) || 0;
   state.total = (await metaGet('total')) || 0;
+  state.seats = (await metaGet('seats')) || {}; // the last downloaded list, used when the download below fails or we are offline
+  state.seatTypes = (await metaGet('seat_types')) || {};
   state.keyObj = null;
   let ok = false;
   if (navigator.onLine) { try { ok = await loadManifest(); } catch (e) { ok = false; } }
@@ -493,7 +537,8 @@ function init() {
     if (db) await metaSet('conflicts', 0);
     renderStatus();
   });
-  window.addEventListener('online', () => { renderStatus(); backoff = 0; scheduleSync(0); });
+  window.addEventListener('online', () => { renderStatus(); backoff = 0; scheduleSync(0); refreshManifest(); });
+  setInterval(() => { if (!document.hidden && !processing && !overlayOpen) refreshManifest(); }, 300000);
   window.addEventListener('offline', renderStatus);
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) stopCamera();

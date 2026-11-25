@@ -1,0 +1,75 @@
+/* Hall designer (ext_hall, hall.js). Loaded after app.css and seatmap.css; uses their tokens only, so light and dark both work.
+   The seats are drawn with the buyer picker's classes (.sp-seat, .sp-legend, .sp-scroll ...): what the venue designs is what
+   the buyer sees. Nothing here is colour alone: a removed seat is dashed with a cross, a VIP seat has a star, and so on. */
+body[data-page="hall"] main.wrap { --wrap: 72rem; }
+.hall-back { margin: 0 0 var(--s3); }
+.hall-grid { display: grid; gap: var(--s4); grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 900px) { .hall-grid { grid-template-columns: minmax(18rem, 22rem) minmax(0, 1fr); gap: var(--s6); } }
+.hall-side .card, .hall-main .card { margin-bottom: var(--s4); }
+.hall-main > .card:last-child { margin-bottom: 0; }
+.hall-side[hidden] + .hall-main { grid-column: 1 / -1; }
+
+/* sliders and numbers */
+.hall-ctl { margin-bottom: var(--s3); }
+.hall-pair { display: grid; grid-template-columns: minmax(0, 1fr) 5.25rem; gap: var(--s3); align-items: center; }
+.hall-pair input[type=number] { min-height: 48px; padding-inline: var(--s3); text-align: right; }
+input[type=range] { display: block; width: 100%; height: 44px; margin: 0; padding: 0; background: transparent; accent-color: var(--green); cursor: pointer; }
+input[type=range][disabled], input[type=number][disabled] { opacity: .5; cursor: not-allowed; }
+.hall-ctl .hint { margin-top: 0; }
+.hall-ctl .msg:empty { min-height: 0; margin: 0; }
+.hall-side select, .hall-bulk select {
+  display: block; width: 100%; min-height: 52px; padding: var(--s3) var(--s4); font: inherit; font-size: var(--fs-md); color: var(--fg);
+  background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field);
+}
+.hall-side select:hover, .hall-bulk select:hover { border-color: var(--fg); }
+.hall-fs { min-width: 0; margin: var(--s5) 0 0; padding: var(--s3) 0 0; border: 0; border-top: 1px dashed var(--line-strong); }
+.hall-fs legend { padding: 0 var(--s2) 0 0; font-size: var(--fs-xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.hall-price { margin: 0 0 var(--s1); font-weight: 700; font-variant-numeric: tabular-nums; }
+.hall-price:empty { display: none; }
+
+/* the map */
+.hall-map .sp-tools { flex-wrap: wrap; align-items: center; }
+.hall-map .sp-tools .btn[disabled] { opacity: .45; }
+.hall-scroll { max-height: 70vh; }
+.hall-map .sp-legend { margin-top: var(--s2); }
+.hall-map .sp-seat.blocked .body { fill: none; stroke: var(--muted); stroke-dasharray: 1.6 1.6; }
+.hall-map .sp-seat.blocked .num { display: none; }
+.hall-map .sp-seat.blocked .mark-x { display: inline; stroke: var(--muted); stroke-width: 1.4; }
+.hall-map .sp-seat.readonly { cursor: default; }
+.sp-legend .sp-seat.blocked .body { fill: none; stroke: var(--muted); stroke-dasharray: 1.6 1.6; }
+.sp-legend .sp-seat.blocked .mark-x { display: inline; stroke: var(--muted); stroke-width: 1.4; }
+.hall-bulk { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px dashed var(--line-strong); }
+.hall-bulk-row { display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr); align-items: end; }
+.hall-bulk-row .field { margin: 0; }
+.hall-bulk-row .btn { width: 100%; }
+@media (min-width: 560px) { .hall-bulk-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; } .hall-bulk-row .btn { width: auto; } }
+
+/* summary, warnings, in-page confirmation */
+.hall-total { margin: 0 0 var(--s2); font-size: var(--fs-xl); font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.hall-lines { list-style: none; padding: 0; margin: 0 0 var(--s3); }
+.hall-lines li { display: flex; justify-content: space-between; gap: var(--s4); padding: var(--s2) 0; border-top: 1px dashed var(--line); max-width: none; font-variant-numeric: tabular-nums; }
+.hall-lines li:first-child { border-top: 0; }
+.hall-lines li > :last-child { flex: none; white-space: nowrap; text-align: right; }
+.hall-note {
+  margin: 0 0 var(--s3); padding: var(--s3) var(--s4); border: 1.5px solid var(--warn); border-radius: var(--r-field);
+  background: var(--warn-wash); max-width: none;
+}
+.hall-note.bad { border-color: var(--bad); background: var(--bad-wash); }
+.hall-note.ok { border-color: var(--mint-line); background: var(--mint-wash); }
+.hall-note strong { display: block; margin-bottom: var(--s1); }
+.hall-note strong::before {
+  content: "!"; display: inline-grid; place-items: center; width: 1.2em; height: 1.2em; margin-right: .45em; border-radius: 50%;
+  background: var(--warn); color: var(--card); font-size: .85em; line-height: 1; vertical-align: .05em;
+}
+.hall-note.bad strong::before { background: var(--bad); }
+.hall-note.ok strong::before { content: "\2713"; background: var(--green); }
+.hall-note p { margin: 0 0 var(--s2); }
+.hall-note .btn { margin-top: var(--s1); }
+.hall-confirm { margin: 0 0 var(--s3); padding: var(--s4); border: 2px solid var(--fg); border-radius: var(--r-field); background: var(--card-2); }
+.hall-confirm p:last-child { margin-bottom: 0; }
+.hall-confirm:focus { outline: 3px solid var(--focus); outline-offset: 2px; }
+.hall-actions { margin: var(--s2) 0 0; }
+.hall-publish { margin-top: var(--s5); padding-top: var(--s4); border-top: 1px dashed var(--line-strong); }
+.hall-sr { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; border: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+#h-event { margin-bottom: var(--s4); display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; max-width: none; }
+#h-event strong { color: var(--fg); font-size: var(--fs-lg); letter-spacing: -.02em; }

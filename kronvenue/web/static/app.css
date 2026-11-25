@@ -665,3 +665,65 @@ progress.progress::-moz-progress-bar { background: var(--fg); border-radius: var
   *, *::before, *::after { animation-duration: .001ms !important; animation-iteration-count: 1 !important; transition-duration: .001ms !important; scroll-behavior: auto !important; }
   .btn:active, .ev:hover { transform: none; }
 }
+
+/* ------------------------------------------------------------------ posters and gallery (ext_posters, gallery.js, imagemgr.js) */
+/* event page: the poster on top (the width and height attributes reserve its box, so nothing shifts) and a strip of thumbnails */
+.media { grid-column: 1 / -1; display: grid; gap: var(--s3); justify-items: start; min-width: 0; margin: 0 0 var(--s5); }
+.poster { width: 100%; min-width: 0; margin: 0; }
+.poster-tall { max-width: 26rem; }
+.poster-sq { max-width: 34rem; }
+.poster a { display: block; border-radius: var(--r-card); }
+.poster img { display: block; width: 100%; height: auto; max-height: min(78vh, 46rem); object-fit: contain; object-position: left top; background: var(--card-2); border: 1px solid var(--line); border-radius: var(--r-card); }
+.poster a:focus-visible, .thumb:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.thumbs { display: flex; flex-wrap: wrap; gap: var(--s2); list-style: none; margin: 0; padding: 0; }
+.thumbs > li { max-width: none; }
+.thumb { display: block; border-radius: var(--r-field); }
+.thumb img { display: block; width: 5.5rem; height: 5.5rem; object-fit: cover; background: var(--card-2); border: 1.5px solid var(--line-strong); border-radius: var(--r-field); transition: border-color var(--ease); }
+.thumb:hover img { border-color: var(--fg); }
+/* lightbox: a dark slate dialog over the page, built by gallery.js */
+html.lb-open { overflow: hidden; }
+.lb {
+  position: fixed; inset: 0; z-index: 80; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; gap: var(--s3);
+  padding: max(var(--s3), env(safe-area-inset-top)) max(var(--s3), env(safe-area-inset-right)) max(var(--s3), env(safe-area-inset-bottom)) max(var(--s3), env(safe-area-inset-left));
+  background: var(--ink-bg); color: var(--ink-fg);
+}
+.lb:focus { outline: none; }
+.lb-bar { display: flex; justify-content: flex-end; }
+.lb-stage { display: flex; align-items: center; justify-content: center; gap: var(--s2); min-height: 0; min-width: 0; }
+.lb-img { display: block; flex: 0 1 auto; min-width: 0; min-height: 0; max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; }
+.lb-prev, .lb-next { flex: none; min-width: 48px; padding-inline: 0; font-size: 1.75rem; line-height: 1; }
+.lb .btn { background: transparent; color: var(--ink-fg); border-color: var(--ink-line-strong); }
+.lb .btn:hover { border-color: #fff; }
+.lb .btn:focus-visible { outline-color: var(--mint); }
+.lb-cap { margin: 0; max-width: none; text-align: center; font-size: var(--fs-sm); color: var(--ink-muted); }
+.lb-count { font-weight: 800; color: var(--ink-fg); font-variant-numeric: tabular-nums; }
+/* home page cards with a poster: a banner above date and title, the mint price stub stays full height */
+.ev.has-img { grid-template-rows: auto auto auto 1fr; grid-template-areas: "i i p" "d t p" "d w p" "d v p"; }
+.ev-img { grid-area: i; display: block; width: 100%; height: 7.5rem; object-fit: cover; background: var(--card-2); border-radius: calc(var(--r-stub) - 1px) 0 0 0; }
+/* dashboard: the images manager of one event */
+.imgmgr { margin-top: var(--s4); padding-top: var(--s4); border-top: 1px dashed var(--line-strong); }
+.imgmgr h4 { margin: 0 0 var(--s1); font-size: var(--fs-md); font-weight: 800; letter-spacing: -.01em; }
+.imgmgr-choose { margin: var(--s3) 0; }
+.imgmgr-file { display: block; max-width: 100%; font: inherit; font-size: var(--fs-sm); color: var(--fg); }
+.imgmgr-file::file-selector-button { min-height: 48px; margin-right: var(--s3); padding: var(--s2) var(--s5); font: inherit; font-weight: 700; color: var(--on-mint); background: var(--mint); border: 1.5px solid var(--mint-edge); border-radius: var(--r-btn); cursor: pointer; }
+.imgmgr-file:disabled { opacity: .55; cursor: not-allowed; }
+.imgmgr-file:disabled::file-selector-button { cursor: not-allowed; }
+.imgmgr-file:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.imgs { display: grid; gap: var(--s3); list-style: none; margin: var(--s3) 0 0; padding: 0; }
+.imgs > li { max-width: none; }
+.imgs-empty { padding: var(--s4); border: 2px dashed var(--line-strong); border-radius: var(--r-card); }
+.imgs-item { display: grid; grid-template-columns: 6rem minmax(0, 1fr); align-items: start; gap: var(--s3) var(--s4); margin: 0; background: var(--card-2); }
+.imgs-thumb { display: block; width: 6rem; height: 6rem; object-fit: cover; background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field); }
+@media (max-width: 479px) { .imgs-item { grid-template-columns: minmax(0, 1fr); } }
+.imgs-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); margin: 0 0 var(--s2); }
+.imgs-alt { display: grid; gap: var(--s2); margin-top: var(--s3); }
+.imgs-alt .btn { justify-self: start; }
+@media (forced-colors: active) { .poster img, .thumb img, .imgs-thumb { border: 1px solid CanvasText; } .lb { background: Canvas; color: CanvasText; } }
+
+/* buyer fields on the checkout form: the "did you mean ...?" prompt under the email, the privacy note */
+.suggest { margin: var(--s1) 0 0; max-width: none; }
+.suggest:has(> [hidden]) { margin: 0; }
+.suggest-btn { min-height: 44px; padding: var(--s2) var(--s3); font: inherit; font-size: var(--fs-sm); font-weight: 700; line-height: 1.35; text-align: left; color: var(--link); background: transparent; border: 1.5px dashed var(--line-strong); border-radius: var(--r-chip); cursor: pointer; }
+.suggest-btn:hover { border-color: var(--link); }
+.suggest-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+#buyer-privacy { margin: var(--s2) 0 var(--s4); }

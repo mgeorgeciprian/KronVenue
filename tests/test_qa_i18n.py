@@ -5,7 +5,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from qa_support import ApiCase  # noqa: E402
+from qa_support import BUYER, ApiCase  # noqa: E402
 from kronvenue import i18n  # noqa: E402
 
 
@@ -15,12 +15,13 @@ class NewMessages(ApiCase):
         self.checkout(ev, 10, "hog@example.ro", idem="free-key-0001")
         for lang, table in (("ro", i18n.RO), ("en", i18n.EN)):
             r = self.req("POST", f"/api/checkout?lang={lang}", body={
-                "event_id": ev["id"], "email": "hog@example.ro", "qty": 1, "idempotency_key": "free-key-0002"})
+                "event_id": ev["id"], "email": "hog@example.ro", "qty": 1, "idempotency_key": "free-key-0002", **BUYER})
             self.assertEqual(r.status, 400)
             self.assertEqual(r.json()["message"], table["api.e_limit"], lang)
             self.assertNotEqual(table["api.e_limit"], table["api.bad_input"])
             r = self.req("POST", f"/api/checkout?lang={lang}", body={
-                "event_id": ev["id"], "email": "someone-else@example.ro", "qty": 2, "idempotency_key": "free-key-0001"})
+                "event_id": ev["id"], "email": "someone-else@example.ro", "qty": 2, "idempotency_key": "free-key-0001",
+                **BUYER})
             self.assertEqual(r.json()["message"], table["api.e_idem_reuse"], lang)
 
     def test_amount_mismatch_has_its_own_translation(self):

@@ -36,8 +36,8 @@ from urllib.parse import urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import qa_support  # noqa: E402
-from qa_support import MASTER, SECRET, STARTS, call  # noqa: E402
-from kronvenue import api, engine, ext_apidocs, ext_seating, i18n, pages, payments, pricing  # noqa: E402
+from qa_support import BUYER, MASTER, SECRET, STARTS, call  # noqa: E402
+from kronvenue import api, buyer, engine, ext_apidocs, ext_seating, i18n, pages, payments, pricing  # noqa: E402
 from kronvenue.engine import Engine  # noqa: E402
 
 # --------------------------------------------------------------------------- what is NOT in the OpenAPI file, and why
@@ -51,6 +51,18 @@ OTHER_EXTENSIONS = {
     "kronvenue.ext_pos": "point-of-sale module: its own API for venue staff devices, not the ticketing API",
     "kronvenue.ext_sites": "white-label venue sites: its own API for site settings, not the ticketing API",
     "kronvenue.ext_apidocs": "this documentation (the OpenAPI file does not describe itself)",
+    "kronvenue.ext_posters": "event posters and photo galleries: venue image management and the public image routes, "
+                             "not part of the ticketing contract; tested in tests/test_posters.py",
+    "kronvenue.ext_buyer": "venue-only attendee list: personal data (names, emails, phones), not part of the public "
+                           "integrator contract; tested in tests/test_buyer.py",
+    "kronvenue.ext_hall": "the hall designer of the venue panel: a layout preview and the list of the venue's halls, for "
+                          "the browser page /hall/ (saving a layout uses the documented layout routes); tested in "
+                          "tests/test_hall.py",
+    "kronvenue.ext_bundles": "merch with variants, bundles and vouchers: the venue's settings API and the buyer picker of the "
+                             "browser pages, not part of the integrator contract yet (no OpenAPI entries until the shapes "
+                             "settle); tested in tests/test_bundles.py",
+    "kronvenue.ext_stations": "bar and merch stations that redeem voucher QR codes: a device login for venue staff, like the "
+                              "POS, not the ticketing API; tested in tests/test_stations.py",
 }
 
 EXCLUDED = {
@@ -575,6 +587,7 @@ class OpenApiDocument(Docs):
         pairs = {(int(st), code) for st, code in re.findall(r'ApiError\(\s*(\d{3}),\s*"([a-z_]+)"', src)}
         pairs |= {(status, code) for code, status in api.CODE_STATUS.items()}   # engine error codes
         pairs |= {(401, "bad_signature"), (400, "bad_payload")}  # payments.PaymentError codes, mapped in api_webhook
+        pairs |= {(400, code) for code in buyer.API_CODES}  # kronvenue.validation codes, raised by ValidationApiError
         # ext_seating answers 409 seat_taken with a hand-built JSON body: {"error": "seat_taken", ...}, 409)
         pairs |= {(int(st), code) for code, st in re.findall(r'\{"error": "([a-z_]+)"[^}]*\}, (\d{3})\)',
                                                               inspect.getsource(ext_seating))}
@@ -703,16 +716,15 @@ class OpenApiDocument(Docs):
         self.assertEqual(prop["pattern"], api.IDEM_RE.pattern)
         self.assertEqual((prop["minLength"], prop["maxLength"]), (ext_apidocs.IDEM_MIN, ext_apidocs.IDEM_MAX))
         desc = s["paths"]["/api/checkout"]["post"]["description"]
-        for word in ("idempotency_key", "same order", "different email or quantity", "400 bad_input"):
+        for word in ("idempotency_key", "same order", "different email, name, phone or quantity", "400 bad_input"):
             self.assertIn(word, desc.replace("`", ""))
         ev = self.event(self.venue())
-        body = {"event_id": ev["id"], "email": "a@example.com", "qty": 2, "idempotency_key": "docs-key-0001"}
+        body = {"event_id": ev["id"], "email": "a@example.com", "qty": 2, "idempotency_key": "docs-key-0001", **BUYER}
         first = self.req("POST", "/api/checkout", body=body).json()
         self.assertEqual(self.req("POST", "/api/checkout", body=body).json()["order_id"], first["order_id"])
-        other = self.req("POST", "/api/checkout", body={**body, "email": "b@example.com"})
-        self.assertEqual((other.status, other.json()["error"]), (400, "bad_input"))
-        other = self.req("POST", "/api/checkout", body={**body, "qty": 3})
-        self.assertEqual((other.status, other.json()["error"]), (400, "bad_input"))
+        for change in ({"email": "b@example.com"}, {"qty": 3}, {"name": "Maria Ionescu"}, {"phone": "0733 123 456"}):
+            other = self.req("POST", "/api/checkout", body={**body, **change})
+            self.assertEqual((other.status, other.json()["error"]), (400, "bad_input"), change)
         self.assertEqual(self.req("GET", f"/api/public/events/{ev['id']}").json()["remaining"], 48)
 
     def test_private_event_behaviour_is_documented_and_true(self):
@@ -734,7 +746,8 @@ class OpenApiDocument(Docs):
         self.assertEqual(self.req("GET", f"/api/public/events/{made['id']}",
                                   headers={"X-Invite-Token": made["invite_token"]}).status, 200)
         r = self.req("POST", "/api/checkout", body={"event_id": made["id"], "email": "a@example.com", "qty": 1,
-                                                    "idempotency_key": "private-key-1", "invite_token": made["invite_token"]})
+                                                    "idempotency_key": "private-key-1", "invite_token": made["invite_token"],
+                                                    **BUYER})
         self.assertEqual(r.status, 200, r.text)
         self.assertNotIn("invite_token", self.req("GET", f"/api/public/events/{made['id']}",
                                                   headers={"X-Invite-Token": made["invite_token"]}).text)
@@ -870,7 +883,7 @@ class BoundaryProbes(Docs):
         def co(**over):
             self.n_emails += 1
             body = {"event_id": ev["id"], "email": f"probe{self.n_emails}@example.com", "qty": 1,
-                    "idempotency_key": f"probe-key-{self.n_emails:08d}"}
+                    "idempotency_key": f"probe-key-{self.n_emails:08d}", **BUYER}
             body.update(over)
             return self.req("POST", "/api/checkout", body=body).status
         lo, hi = (self.lim("CheckoutRequest", "qty", w) for w in ("minimum", "maximum"))
@@ -879,8 +892,10 @@ class BoundaryProbes(Docs):
         self.assertEqual([co(idempotency_key="k" * n) for n in (lo - 1, lo, hi, hi + 1)], [400, 200, 200, 400])
         self.assertEqual(co(idempotency_key="bad key!!"), 400)
         n = self.lim("CheckoutRequest", "email", "maxLength")
-        long_ok = "a" * 64 + "@" + "b" * (n - 64 - 1 - 3) + ".ro"
+        # the longest address the rules allow: 64 before the @, domain parts of at most 63, 254 in all
+        long_ok = "a" * 64 + "@" + "b" * 63 + "." + "c" * 63 + "." + "d" * (n - 64 - 1 - 63 - 1 - 63 - 1 - 3) + ".ro"
         self.assertEqual((len(long_ok), co(email=long_ok), co(email="x" + long_ok)), (n, 200, 400))
+        self.assertEqual(co(email="a@" + "b" * 64 + ".ro"), 400)   # a domain part of 64 is one too long
         n = self.lim("CheckoutRequest", "invite_token", "maxLength")
         self.assertEqual([co(invite_token="t" * k) for k in (n, n + 1)], [200, 400])
 
@@ -989,7 +1004,7 @@ class SeatedCase(Docs):
 
     def seat_checkout(self, event_id, seats, email="buyer@example.com", key=None, lang="en", **extra):
         body = {"event_id": event_id, "email": email, "qty": len(seats), "seats": seats,
-                "idempotency_key": key or f"k-{uuid.uuid4()}"}
+                "idempotency_key": key or f"k-{uuid.uuid4()}", **BUYER}
         body.update(extra)
         return self.req("POST", f"/api/checkout?lang={lang}", body=body)
 
@@ -1219,11 +1234,11 @@ class SeatingBehaviour(SeatedCase):
         for body, why in (({"seats": ["B4"], "qty": 2}, "qty must equal the number of seats"),
                           ({"seats": [], "qty": 1}, "an empty list"), ({"seats": "B4", "qty": 1}, "not a list"),
                           ({"seats": ["B4", "B4"], "qty": 2}, "duplicate"), ({"seats": ["NOPE"], "qty": 1}, "unknown")):
-            r = self.req("POST", "/api/checkout", body={"event_id": ev, "email": "x@example.com",
+            r = self.req("POST", "/api/checkout", body={"event_id": ev, "email": "x@example.com", **BUYER,
                                                         "idempotency_key": f"bad-{why[:5]}-{uuid.uuid4()}", **body})
             self.assertEqual((r.status, r.json()["error"]), (400, "bad_input"), why)
         r = self.req("POST", "/api/checkout", body={"event_id": ev, "email": "x@example.com", "qty": 1,
-                                                    "idempotency_key": "no-seats-key-1"})
+                                                    "idempotency_key": "no-seats-key-1", **BUYER})
         self.assertEqual((r.status, r.json()["error"]), (400, "bad_input"), "seats are required")
 
     def test_seats_are_refused_on_general_admission_events(self):
@@ -1454,11 +1469,11 @@ class KnownLimits(Docs):
         statuses = []
         for shop in range(5):
             body = {"event_id": ev["id"], "email": f"shop{shop}@example.com", "qty": 1,
-                    "idempotency_key": f"shared-ip-key-{shop}"}
+                    "idempotency_key": f"shared-ip-key-{shop}", **BUYER}
             statuses.append(call(small, "POST", "/api/checkout", body=body, ip="198.51.100.7").status)
         self.assertEqual(statuses, [200, 200, 200, 429, 429])
         other = call(small, "POST", "/api/checkout", ip="198.51.100.8", body={
-            "event_id": ev["id"], "email": "elsewhere@example.com", "qty": 1, "idempotency_key": "other-ip-key-1"})
+            "event_id": ev["id"], "email": "elsewhere@example.com", "qty": 1, "idempotency_key": "other-ip-key-1", **BUYER})
         self.assertEqual(other.status, 200)
 
 
@@ -1958,7 +1973,7 @@ class NoSecrets(Docs):
                 self.assertNotIn(name, {"open", "getenv", "execute", "connect", "read_text", "read_bytes", "environ"})
             elif isinstance(node, ast.Attribute):
                 self.assertNotIn(node.attr, {"environ", "_conn", "authenticate_venue", "get_venue", "get_order"})
-        self.assertEqual(imported, {"__future__.annotations", "json", "re", "datetime.timedelta", "api", "engine",
+        self.assertEqual(imported, {"__future__.annotations", "json", "re", "datetime.timedelta", "api", "buyer", "engine",
                                     "i18n", "pages", "pricing", "ext_seating"})
         src = inspect.getsource(ext_apidocs)
         for needle in ("TICKET_MASTER_SECRET", "kronvenue-dev.secret", "api_key_hash"):

@@ -1,7 +1,14 @@
 .env
+# wallet signing material (docs/WALLET.md): never commit certificates or keys
+*.pem
+*.p12
+*.pfx
+*.cer
+service-account*.json
 kronvenue-dev.sqlite*
 kronvenue-dev.secret
 kronvenue-outbox/
+kronvenue-media/
 __pycache__/
 *.pyc
 *.exe

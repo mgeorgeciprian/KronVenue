@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from qa_support import ApiCase, EngineCase, MASTER, STARTS, Clock  # noqa: E402
+from qa_support import ApiCase, BUYER, EngineCase, MASTER, STARTS, Clock  # noqa: E402
 from kronvenue import ext_seating as es  # noqa: E402
 from kronvenue import i18n, pages, pricing  # noqa: E402
 from kronvenue.engine import Engine, EngineError  # noqa: E402
@@ -657,7 +657,8 @@ class SeatedApi(ApiCase):
 
     def buy(self, ev, seats, email="buyer@example.ro", qty=None, idem=None, lang=None, **extra):
         body = {"event_id": ev["id"], "email": email, "qty": len(seats) if qty is None else qty, "seats": seats,
-                "idempotency_key": idem or "k-" + re.sub(r"[^A-Za-z0-9]", "", email) + "-" + "-".join(map(str, seats)) + "-00", **extra}
+                "idempotency_key": idem or "k-" + re.sub(r"[^A-Za-z0-9]", "", email) + "-" + "-".join(map(str, seats)) + "-00",
+                **BUYER, **extra}
         return self.req("POST", "/api/checkout" + (f"?lang={lang}" if lang else ""), body=body)
 
     def pay(self, order_id):
@@ -843,7 +844,7 @@ class SeatedApi(ApiCase):
         r = self.buy(ev, ["A1"], qty=2, lang="en")
         self.assertEqual((r.status, r.json()["message"]), (400, en("seat.e_qty")))
         r = self.req("POST", "/api/checkout?lang=en", body={"event_id": ev["id"], "email": "b@example.ro", "qty": 1,
-                                                            "idempotency_key": "no-seats-key-1"})
+                                                            "idempotency_key": "no-seats-key-1", **BUYER})
         self.assertEqual((r.status, r.json()["message"]), (400, en("seat.e_required")))
         r = self.buy(ev, ["Z99"], lang="en")
         self.assertEqual((r.status, r.json()["message"]), (400, en("seat.e_unknown")))
@@ -851,12 +852,13 @@ class SeatedApi(ApiCase):
         self.assertEqual((r.status, r.json()["message"]), (400, en("seat.e_dup")))
         for bad in ("A1", 7, [1], [], {"a": 1}, ["A1"] * 11, [" " * 20]):
             r = self.req("POST", "/api/checkout?lang=en", body={"event_id": ev["id"], "email": "b@example.ro", "qty": 1,
-                                                                "seats": bad, "idempotency_key": "bad-seats-key-1"})
+                                                                "seats": bad, "idempotency_key": "bad-seats-key-1", **BUYER})
             self.assertEqual((r.status, r.json()["message"]), (400, en("seat.e_list")), bad)
-        r = self.req("POST", "/api/checkout?lang=en", body={"event_id": ev["id"], "email": "nope", "qty": 1,
+        r = self.req("POST", "/api/checkout?lang=en", body={"event_id": ev["id"], "email": "nope", "qty": 1, **BUYER,
                                                             "seats": ["A1"], "idempotency_key": "bad-mail-key-1"})
-        self.assertEqual((r.status, r.json()["message"]), (400, en("api.v_email")))
-        r = self.req("POST", "/api/checkout", body={"event_id": ev["id"], "email": "b@example.ro", "qty": 1,
+        self.assertEqual((r.status, r.json()["error"], r.json()["field"], r.json()["message"]),
+                         (400, "email_invalid", "email", en("buyer.err_email_invalid")))
+        r = self.req("POST", "/api/checkout", body={"event_id": ev["id"], "email": "b@example.ro", "qty": 1, **BUYER,
                                                     "seats": ["A1"], "idempotency_key": "x"})
         self.assertEqual(r.status, 400)
         self.assertEqual(self.req("POST", "/api/checkout", raw=b"{", ctype="application/json").status, 400)
@@ -922,7 +924,8 @@ class SeatedApi(ApiCase):
         self.assertIn('data-free="0"', page)
         self.assertIn('<input id="qty" name="qty" type="number"', page)
         self.assertIn('src="/static/event.js"', page)
-        self.assertEqual(page.count("<script"), 3)
+        self.assertIn('src="/static/validate.js"', page)   # the buyer-field rules (kronvenue/validation.py in the browser)
+        self.assertEqual(page.count("<script"), 4)
         self.assertEqual(page.count('rel="stylesheet"'), 1)
 
     # ------------------------------------------------------------------ cancel

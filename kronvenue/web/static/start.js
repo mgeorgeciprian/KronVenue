@@ -8,8 +8,8 @@
   var pendingEvent = null; // created but not yet published (retry publishes only)
   var busy = false;
 
-  /* same rule as the server: one mailbox, no characters that add recipients to a mail header */
-  var EMAIL_RE = /^[^@\s,;:<>()[\]\\"\x00-\x1f\x7f]{1,64}@[^@\s,;:<>()[\]\\"\x00-\x1f\x7f]{1,255}\.[^@\s,;:<>()[\]\\"\x00-\x1f\x7f]{2,}$/;
+  /* email and date rules are the server's own (validate.js); without that script the server alone decides */
+  var V = window.KV_VALID || null;
   function bad(key, p) { return { state: 'bad', msg: t(key, p) }; }
   function ok(key, p) { return { state: 'ok', msg: key ? t(key, p) : '' }; }
   function warn(key, p) { return { state: 'warn', msg: t(key, p) }; }
@@ -47,7 +47,9 @@
       if ($('owner-wrap').hidden) return ok();
       var v = $('owner_email').value.trim();
       if (!v) return bad('js.v_required');
-      return EMAIL_RE.test(v) && v.length <= 254 ? ok() : bad('js.v_email');
+      if (!V) return ok();
+      var r = V.email(v);
+      return r.ok ? ok() : bad(V.errKey(r.code));
     },
     name: vText('name', 200), address: vText('address', 300), city: vText('city', 100),
     capacity: function () {
@@ -66,9 +68,13 @@
     starts_at: function () {
       var v = $('starts_at').value;
       if (!v) return bad('js.v_date_invalid');
-      var d = new Date(v);
-      if (isNaN(d.getTime())) return bad('js.v_date_invalid');
-      return d.getTime() > Date.now() + 60000 ? ok() : bad('js.v_date_future');
+      if (!V) {   /* no shared rules loaded: the old check; the server applies the full rules */
+        var d = new Date(v);
+        if (isNaN(d.getTime())) return bad('js.v_date_invalid');
+        return d.getTime() > Date.now() + 60000 ? ok() : bad('js.v_date_future');
+      }
+      var r = V.eventStart(v);   /* a real date, in the future, at most 2 years ahead (same as the server) */
+      return r.ok ? ok() : bad(V.errKey(r.code));
     },
     ev_capacity: function () {
       var max = maxEventCapacity();
@@ -238,7 +244,8 @@
       method: 'POST', auth: true,
       body: {
         title: $('title').value.trim(), starts_at: new Date($('starts_at').value).toISOString(), capacity: capacity,
-        price_bani: parsePrice($('price').value), visibility: $('private').checked ? 'private' : 'public'
+        price_bani: parsePrice($('price').value), visibility: $('private').checked ? 'private' : 'public',
+        require_phone: $('require_phone').checked
       }
     });
     create.then(function (r) {
@@ -265,6 +272,10 @@
     var d = new Date(Date.now() + 7 * 86400000); d.setHours(20, 0, 0, 0);
     var p = function (n) { return ('0' + n).slice(-2); };
     $('starts_at').value = d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + 'T20:00';
+    /* the picker greys out what the server would refuse: the past and anything more than 2 years ahead */
+    var local = function (x) { return x.getFullYear() + '-' + p(x.getMonth() + 1) + '-' + p(x.getDate()) + 'T' + p(x.getHours()) + ':' + p(x.getMinutes()); };
+    $('starts_at').min = local(new Date());
+    $('starts_at').max = local(new Date(Date.now() + 730 * 86400000));
   })();
 
   function resume() {

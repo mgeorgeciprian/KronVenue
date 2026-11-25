@@ -30,7 +30,7 @@ class Robustness(ApiCase):
         key = self.venue()
         r = self.req("POST", "/api/events", headers={"X-Venue-Key": key}, body={
             "title": "x", "starts_at": "9999-12-31T23:59:59-05:00", "capacity": 10, "price_bani": 100})
-        self.assertEqual((r.status, r.json()["error"]), (400, "bad_input"))
+        self.assertEqual((r.status, r.json()["error"], r.json()["field"]), (400, "date_invalid", "starts_at"))
 
 
 class EmailInjection(ApiCase):
@@ -41,7 +41,7 @@ class EmailInjection(ApiCase):
         ev = self.event(self.venue(), price=0)
         for bad in self.BAD:
             r = self.checkout(ev, 1, bad)
-            self.assertEqual((r.status, r.json()["error"]), (400, "bad_input"), repr(bad))
+            self.assertEqual((r.status, r.json()["error"], r.json()["field"]), (400, "email_invalid", "email"), repr(bad))
         self.assertEqual(self.checkout(ev, 1, "ana.popescu+bilete@example.ro").status, 200)
 
     def test_venue_signup_rejects_them_too(self):

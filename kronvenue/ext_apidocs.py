@@ -19,7 +19,7 @@ import json
 import re
 from datetime import timedelta
 
-from . import api, engine, i18n, pages, pricing
+from . import api, buyer, engine, i18n, pages, pricing
 
 try:  # reserved seating is an optional extension: its part of the docs exists only when the app really serves it
     from . import ext_seating
@@ -144,7 +144,8 @@ _EN = {
     "docs.ov_money_v": "Integer bani (1 RON = 100 bani), never decimals. The currency is always RON.",
     "docs.ov_time": "Dates",
     "docs.ov_time_v": "ISO-8601. Responses are always UTC with a trailing Z, for example "
-                      "`2030-06-01T20:00:00.000000Z`. A date sent without a time zone counts as UTC.",
+                      "`2030-06-01T20:00:00.000000Z`. An event start sent without a time zone counts as Romanian "
+                      "time (Europe/Bucharest); at most 730 days ahead.",
     "docs.ov_errors": "Errors",
     "docs.ov_errors_v": "Every error is JSON with `error` and `message`. Branch on `error` (a stable code); show "
                         "`message` to people (the text can change).",
@@ -182,7 +183,7 @@ _EN = {
     "docs.qs6_p": "No key needed. `quotes` is what a buyer pays for 1 to 10 tickets, fee included, so you can show "
                   "the final price before checkout. The list is shortened here.",
     "docs.qs7_h": "7. Start a checkout",
-    "docs.qs7_p": "A public call, no key. `idempotency_key` makes a retry safe: the same key with the same email and "
+    "docs.qs7_p": "A public call, no key. `idempotency_key` makes a retry safe: the same key with the same buyer details and "
                   "quantity returns the same order. The tickets are held for {min} minutes (`hold_expires_at`). A "
                   "paid event answers with `status` pending and a `payment` object.",
     "docs.qs8_h": "8. Confirm the payment (webhook)",
@@ -278,13 +279,16 @@ _EN = {
                           "strings end up in server logs, so prefer the header. Wrong tokens are rate limited: {n} "
                           "wrong tries in {min} minutes per IP address and {m} per event, then `429`.",
     # --- checkout
-    "docs.co_p1": "`POST /api/checkout` needs `event_id`, the buyer's `email`, `qty` (1 to {max}) and "
-                  "`idempotency_key`. You never send a price: the server prices the order from the event.",
+    "docs.co_p1": "`POST /api/checkout` needs `event_id`, the buyer's `name`, `email` and `phone` (the phone is "
+                  "optional only for an event with `require_phone` false), `qty` (1 to {max}) and "
+                  "`idempotency_key`. A refused name, email or phone answers `400` with its own `error` code "
+                  "(`name_invalid`, `email_invalid`, `phone_too_short` ...) and `field`; an email with a likely typo "
+                  "also carries a `suggestion`. You never send a price: the server prices the order from the event.",
     "docs.co_idem_h": "Idempotency (`idempotency_key`)",
     "docs.co_idem_p1": "Required. {lo} to {hi} characters: letters, digits and `_ . : -`. It is scoped to one event.",
-    "docs.co_idem_p2": "Same key, same email, same quantity: you get the same order back and nothing new is held or "
-                       "charged. Use this to retry after a timeout or a dropped connection.",
-    "docs.co_idem_p3": "Same key with a different email or quantity: `400 bad_input`. Generate a new random key (a "
+    "docs.co_idem_p2": "Same key, same email, name, phone and quantity: you get the same order back and nothing new is "
+                       "held or charged. Use this to retry after a timeout or a dropped connection.",
+    "docs.co_idem_p3": "Same key with a different email, name, phone or quantity: `400 bad_input`. Generate a new random key (a "
                        "UUID is fine) for every new cart and reuse it only to retry that same cart.",
     "docs.co_hold_p": "An order that needs payment holds its tickets for {min} minutes (`hold_expires_at`). If it is "
                       "not paid in time its `status` becomes `expired` and the tickets go back on sale. Free events "
@@ -397,6 +401,14 @@ _EN = {
     "docs.er_payments": "A paid checkout while no payment provider is configured. Nothing was held.",
     "docs.er_retry_no": "No, fix the request", "docs.er_retry_wait": "Yes, after waiting",
     "docs.er_retry_yes": "Yes, same request", "docs.er_retry_seats": "Yes, with other seats",
+    "docs.er_email": "The buyer's email is refused (`field` is `email`): missing, malformed, too long, or a throwaway "
+                     "domain on a server that blocks those. A likely typo in the domain comes back as `suggestion`.",
+    "docs.er_phone": "The phone number is refused (`field` is `phone`): missing on an event that asks for it, letters, a "
+                     "wrong length, a prefix that does not exist, or junk such as 0000000000.",
+    "docs.er_name": "The buyer's name is refused (`field` is `name`): missing, shorter than 2 or longer than 80 "
+                    "characters, or characters a name does not have (digits, `<`, links).",
+    "docs.er_date": "The event start is refused (`field` is `starts_at`): missing, not ISO 8601, a date that does not "
+                    "exist, in the past, more than 730 days ahead, or outside the years 2000 to 2100.",
     # --- limits
     "docs.li_p1": "Limits count per client IP address, live in the server's memory and reset when it restarts. "
                   "Servers that call from one address share one budget. On `429` wait the seconds in `Retry-After`.",
@@ -614,7 +626,8 @@ _RO = {
     "docs.ov_money_v": "Bani întregi (1 RON = 100 bani), niciodată zecimale. Moneda este mereu RON.",
     "docs.ov_time": "Date",
     "docs.ov_time_v": "ISO-8601. Răspunsurile sunt mereu în UTC, cu Z la final, de exemplu "
-                      "`2030-06-01T20:00:00.000000Z`. O dată trimisă fără fus orar se consideră UTC.",
+                      "`2030-06-01T20:00:00.000000Z`. Un început de eveniment trimis fără fus orar se consideră oră "
+                      "românească (Europe/Bucharest); cel mult 730 de zile de acum.",
     "docs.ov_errors": "Erori",
     "docs.ov_errors_v": "Orice eroare este JSON cu `error` și `message`. Decide după `error` (cod stabil); arată "
                         "`message` oamenilor (textul se poate schimba).",
@@ -650,8 +663,8 @@ _RO = {
     "docs.qs6_p": "Fără cheie. `quotes` arată ce plătește un cumpărător pentru 1 până la 10 bilete, cu taxa inclusă, "
                   "ca să afișezi prețul final înainte de plată. Aici lista este scurtată.",
     "docs.qs7_h": "7. Pornește plata",
-    "docs.qs7_p": "Apel public, fără cheie. `idempotency_key` face reîncercarea sigură: aceeași cheie cu același "
-                  "email și aceeași cantitate întoarce aceeași comandă. Biletele se rețin {min} minute "
+    "docs.qs7_p": "Apel public, fără cheie. `idempotency_key` face reîncercarea sigură: aceeași cheie cu aceleași "
+                  "date ale cumpărătorului și aceeași cantitate întoarce aceeași comandă. Biletele se rețin {min} minute "
                   "(`hold_expires_at`). Un eveniment cu plată răspunde cu `status` pending și un obiect `payment`.",
     "docs.qs8_h": "8. Confirmă plata (webhook)",
     "docs.qs8_p": "În producție, furnizorul tău de plăți apelează acest endpoint. Aici joci rolul furnizorului: "
@@ -747,16 +760,19 @@ _RO = {
                           "în corpul plății. `?invite=TOKEN` merge și la citire, dar adresele ajung în jurnalele "
                           "serverului, deci preferă antetul. Tokenurile greșite sunt limitate: {n} încercări greșite "
                           "în {min} minute pe adresă IP și {m} pe eveniment, apoi `429`.",
-    "docs.co_p1": "`POST /api/checkout` cere `event_id`, `email` cumpărătorului, `qty` (de la 1 la {max}) și "
-                  "`idempotency_key`. Nu trimiți niciodată un preț: serverul calculează comanda pe baza "
+    "docs.co_p1": "`POST /api/checkout` cere `event_id`, `name`, `email` și `phone` cumpărătorului (telefonul este "
+                  "opțional doar la un eveniment cu `require_phone` false), `qty` (de la 1 la {max}) și "
+                  "`idempotency_key`. Un nume, email sau telefon refuzat primește `400` cu propriul cod `error` "
+                  "(`name_invalid`, `email_invalid`, `phone_too_short` ...) și `field`; un email cu o greșeală probabilă "
+                  "are și `suggestion`. Nu trimiți niciodată un preț: serverul calculează comanda pe baza "
                   "evenimentului.",
     "docs.co_idem_h": "Idempotență (`idempotency_key`)",
     "docs.co_idem_p1": "Obligatorie. Între {lo} și {hi} de caractere: litere, cifre și `_ . : -`. Este valabilă pentru "
                        "un singur eveniment.",
-    "docs.co_idem_p2": "Aceeași cheie, același email, aceeași cantitate: primești aceeași comandă, iar în plus nu se "
-                       "reține și nu se taxează nimic. Folosește asta ca să reîncerci după un timeout sau o conexiune "
-                       "întreruptă.",
-    "docs.co_idem_p3": "Aceeași cheie cu alt email sau altă cantitate: `400 bad_input`. Generează o cheie nouă, "
+    "docs.co_idem_p2": "Aceeași cheie, același email, nume, telefon și aceeași cantitate: primești aceeași comandă, iar "
+                       "în plus nu se reține și nu se taxează nimic. Folosește asta ca să reîncerci după un timeout sau "
+                       "o conexiune întreruptă.",
+    "docs.co_idem_p3": "Aceeași cheie cu alt email, alt nume, alt telefon sau altă cantitate: `400 bad_input`. Generează o cheie nouă, "
                        "aleatoare (un UUID e potrivit), pentru fiecare coș nou și refolosește-o doar ca să "
                        "reîncerci același coș.",
     "docs.co_hold_p": "O comandă care cere plată reține biletele {min} minute (`hold_expires_at`). Dacă nu se plătește "
@@ -875,6 +891,15 @@ _RO = {
     "docs.er_payments": "Plată cerută cât timp nu este configurat niciun furnizor de plăți. Nu s-a reținut nimic.",
     "docs.er_retry_no": "Nu, corectează cererea", "docs.er_retry_wait": "Da, după așteptare",
     "docs.er_retry_yes": "Da, aceeași cerere", "docs.er_retry_seats": "Da, cu alte locuri",
+    "docs.er_email": "Emailul cumpărătorului este refuzat (`field` este `email`): lipsește, are formă greșită, este prea "
+                     "lung sau este un domeniu temporar pe un server care le blochează. O greșeală probabilă în domeniu "
+                     "vine ca `suggestion`.",
+    "docs.er_phone": "Telefonul este refuzat (`field` este `phone`): lipsește la un eveniment care îl cere, are litere, "
+                     "lungime greșită, un prefix care nu există sau cifre fără sens, ca 0000000000.",
+    "docs.er_name": "Numele cumpărătorului este refuzat (`field` este `name`): lipsește, are mai puțin de 2 sau mai mult "
+                    "de 80 de caractere ori caractere pe care un nume nu le are (cifre, `<`, linkuri).",
+    "docs.er_date": "Începutul evenimentului este refuzat (`field` este `starts_at`): lipsește, nu este ISO 8601, o dată "
+                    "care nu există, în trecut, peste 730 de zile sau în afara anilor 2000-2100.",
     "docs.li_p1": "Limitele se numără pe adresa IP a clientului, trăiesc în memoria serverului și se resetează la "
                   "repornire. Serverele care apelează de la aceeași adresă împart același buget. La `429` așteaptă "
                   "numărul de secunde din `Retry-After`.",
@@ -1155,7 +1180,7 @@ class Examples:
         out = {"id": self.EVENT_ID, "event_id": self.EVENT_ID, "title": self.TITLE, "starts_at": self.start,
                "price_bani": self.PRICE, "currency": "RON", "capacity": self.CAPACITY, "remaining": self.CAPACITY,
                "visibility": "public", "status": status,
-               "venue": {"name": "Club Demo", "address": "Str. Exemplu 1", "city": "Brasov"}}
+               "venue": {"name": "Club Demo", "address": "Str. Exemplu 1", "city": "Brasov"}, "require_phone": True}
         if quotes:
             out["quotes"] = [{"qty": q, "subtotal_bani": z.subtotal, "buyer_fee_bani": z.buyer_fee,
                               "total_bani": z.total}
@@ -1355,7 +1380,7 @@ def _obj(props: dict, required: list | None = None, description: str | None = No
 
 ERROR_CODES = ["bad_input", "bad_json", "bad_payload", "unauthorized", "bad_signature", "forbidden", "not_found",
                "method_not_allowed", "not_active", "sold_out", "expired", "too_large", "unsupported_media_type",
-               "rate_limited", "server_error", "payments_unavailable"]
+               "rate_limited", "server_error", "payments_unavailable", *buyer.API_CODES]
 SEAT_ERROR_CODES = ["seat_taken"]
 ORDER_STATUSES = ["pending", "paid", "expired", "refund_due", "refunded"]
 SCAN_RESULTS = ["accepted", "duplicate", "forged", "wrong_event", "void"]
@@ -1400,6 +1425,19 @@ def _add_seating_schemas(s: dict) -> None:
     s["OrderSeat"] = _obj({"id": seat_id, "row": _t("string"), "number": _t("integer", minimum=1),
                            "section": _t("integer", minimum=1), "type": seat_type, "price_bani": bani},
                           description="One seat of an order or ticket.")
+    # The door scanner: a seated ticket also says where its seat is. General-admission answers are unchanged.
+    scan_seat = _obj({"id": seat_id, "row": _t("string"), "number": _t("integer", minimum=1), "type": seat_type},
+                     description="Seated tickets only: the row and number to show the door staff (the app writes "
+                                 "'Row E, seat 7' from them, so it also works offline).")
+    for props in (s["ScanResult"]["properties"], s["SyncResponse"]["properties"]["results"]["items"]["properties"]):
+        props["seat"] = _t("string", "Seated tickets only: the seat id, e.g. E7.", pattern=seat_pattern)
+        props["seat_info"] = scan_seat
+    s["Manifest"]["properties"]["seats"] = _t(
+        "object", "Seated events only: ticket id to seat id (e.g. E7), so an offline scanner can show the seat. "
+        "Labels only, never buyer data.", additionalProperties=seat_id)
+    s["Manifest"]["properties"]["seat_types"] = _t(
+        "object", "Seated events only: ticket id to `vip` or `wheelchair`, for those seats only (standard seats are "
+        "not listed).", additionalProperties=_t("string", enum=["vip", "wheelchair"]))
     s["QuoteSeat"] = _obj({"id": seat_id, "row": _t("string"), "number": _t("integer", minimum=1), "type": seat_type,
                            "price_bani": bani})
     s["SeatPrices"] = _obj({t: bani for t in SEAT_TYPES}, required=[],
@@ -1420,6 +1458,11 @@ def _add_seating_schemas(s: dict) -> None:
         "bounds": _obj({"min_x": num, "min_y": num, "max_x": num, "max_y": num},
                        description="Bounding box of the seat centres, in seat widths."),
         "params": _ref("SeatLayoutParams")})
+    s["SeatLayoutInfo"]["properties"]["overrides"] = _t(
+        "object", "Only when the venue edited seats by hand: seat id to `standard`, `vip`, `wheelchair` or `blocked`. "
+        "Blocked seats are not in `seats`.", additionalProperties=_t("string", enum=list(ext_seating.OVERRIDE_TYPES)))
+    s["SeatLayoutInfo"]["properties"]["front_label"] = _t(
+        "string", "Only when the venue set its own text for the stage or screen.", maxLength=ext_seating.MAX_STAGE_LABEL)
     s["SeatMapSeat"] = _obj({
         "id": seat_id, "row": _t("string"), "number": _t("integer", minimum=1), "section": _t("integer", minimum=1),
         "type": seat_type, "price_bani": bani, "x": _t("number", "Seat widths from the centre line."),
@@ -1439,6 +1482,13 @@ def _add_seating_schemas(s: dict) -> None:
                                    default=0)
     req["wheelchair_bani"] = _t("integer", "Price of wheelchair spaces (default: the event price).", minimum=0,
                                 maximum=PRICE_MAX_BANI)
+    req["overrides"] = _t(
+        "object", "Hand edits after the room is generated: seat id to `standard`, `vip`, `wheelchair` or `blocked` (the "
+        "seat is removed; the numbers of the other seats do not change). An unknown seat id is `400 bad_input`. The "
+        "answer's `layout.overrides` lists the edits that really change a seat.",
+        additionalProperties=_t("string", enum=list(ext_seating.OVERRIDE_TYPES)))
+    req["stage_label"] = _t("string", "Text shown on the stage or screen instead of STAGE or SCREEN (plain text, at most "
+                            f"{ext_seating.MAX_STAGE_LABEL} characters).", maxLength=ext_seating.MAX_STAGE_LABEL)
     s["LayoutRequest"] = _obj(req, required=["kind"],
                               description="Unknown fields are refused. Omitted parameters take the defaults of `kind`.")
     s["LayoutAttached"] = _obj({"event": _ref("OwnerEvent"), "layout": _ref("SeatMap")})
@@ -1464,6 +1514,8 @@ def _base_schemas() -> dict:
         "visibility": _t("string", enum=["public", "private"]),
         "status": _t("string", enum=["draft", "published", "cancelled"]),
         "venue": _ref("VenueSummary"),
+        "require_phone": _t("boolean", "`true`: checkout needs the buyer's phone number (the default). A venue can turn "
+                            "it off per event; then `phone` is optional."),
     }
     owner_props = {
         "sold": _t("integer", "Paid tickets."),
@@ -1503,12 +1555,17 @@ def _base_schemas() -> dict:
         description="An order. The buyer's email is never returned.")
     return {
         "Error": _obj({"error": _t("string", "Stable machine code. Branch on this.", enum=ERROR_CODES),
-                       "message": _t("string", "Human text in the language chosen with `lang` (ro or en).")},
+                       "message": _t("string", "Human text in the language chosen with `lang` (ro or en)."),
+                       "field": _t("string", "Only when a value was refused: the input to mark (`name`, `email`, "
+                                   "`phone`, `starts_at`, `require_phone`)."),
+                       "suggestion": _t("string", "Only with `email_invalid`: a likely correction of a mistyped "
+                                        "address. Offer it to the buyer; never apply it yourself.")},
+                      required=["error", "message"],
                       description="Every error response, whatever the status."),
         "Ok": _obj({"ok": _t("boolean", enum=[True])}),
         "Bani": _t("integer", "Money as integer bani (1 RON = 100 bani). Never a float.", minimum=0),
-        "Timestamp": _t("string", "ISO-8601 in UTC, e.g. 2030-06-01T20:00:00.000000Z. Input without a time zone "
-                        "counts as UTC.", format="date-time"),
+        "Timestamp": _t("string", "ISO-8601 in UTC, e.g. 2030-06-01T20:00:00.000000Z. An event start without a time "
+                        "zone counts as Romanian time (Europe/Bucharest).", format="date-time"),
         "Id": _t("string", "Identifier (a UUID).", pattern=api.ID_RE.pattern),
         "VenueSummary": venue_summary,
         "Venue": _obj({
@@ -1545,22 +1602,31 @@ def _base_schemas() -> dict:
         "Quote": quote,
         "CreateEventRequest": _obj({
             "title": _t("string", minLength=1, maxLength=TITLE_MAX),
-            "starts_at": _t("string", "ISO-8601, must be in the future.", format="date-time"),
+            "starts_at": _t("string", "ISO-8601 with an offset or Z, in the future and at most 730 days ahead; a value "
+                            "without an offset is Romanian time (Europe/Bucharest).", format="date-time"),
             "capacity": _t("integer", "At most the venue capacity.", minimum=1, maximum=CAPACITY_MAX),
             "price_bani": _t("integer", "0 = free tickets.", minimum=0, maximum=PRICE_MAX_BANI),
-            "visibility": _t("string", enum=["public", "private"], default="public")},
+            "visibility": _t("string", enum=["public", "private"], default="public"),
+            "require_phone": _t("boolean", "Ask buyers for a phone number at checkout (default `true`).",
+                                default=True)},
             required=["title", "starts_at", "capacity", "price_bani"]),
         "EventList": _obj({"events": _t("array", items=_ref("PublicEvent"))}),
         "DoorCode": _obj({"event_id": ident, "door_code": _t("string", "6 digits, shown once.",
                                                              pattern="^[0-9]{6}$")}),
         "CheckoutRequest": _obj({
-            "event_id": ident, "email": _t("string", "The buyer. Tickets and the confirmation go here.",
-                                           format="email", maxLength=EMAIL_MAX),
+            "event_id": ident,
+            "name": _t("string", "The buyer's name, 2 to 80 characters: letters of any alphabet, spaces, hyphen, "
+                       "apostrophe and dot. Only the venue sees it.", minLength=2, maxLength=80),
+            "email": _t("string", "The buyer. Tickets and the confirmation go here.",
+                        format="email", maxLength=EMAIL_MAX),
+            "phone": _t("string", "Required unless the event has `require_phone` false. A Romanian number in any common "
+                        "writing (0722 123 456, +40 722 123 456) or another country's with + or 00 and 8 to 15 digits; "
+                        "stored as E.164. Only the venue sees it.", maxLength=40),
             "qty": _t("integer", minimum=1, maximum=engine.MAX_QTY),
-            "idempotency_key": _t("string", "Per event. Same key + same email + same qty = same order.",
+            "idempotency_key": _t("string", "Per event. Same key + same email, name, phone and qty = same order.",
                                   pattern=api.IDEM_RE.pattern, minLength=IDEM_MIN, maxLength=IDEM_MAX),
             "invite_token": _t("string", "Private events only.", maxLength=SHORT_FIELD_MAX)},
-            required=["event_id", "email", "qty", "idempotency_key"]),
+            required=["event_id", "name", "email", "qty", "idempotency_key"]),
         "Payment": payment, "Ticket": ticket, "EventSummary": _obj({"id": ident, "title": _t("string"),
                                                                     "starts_at": ts}),
         "Order": order,
@@ -1790,8 +1856,13 @@ def _paths(app, ex: Examples) -> dict:
             "Reserves tickets and starts payment. No authentication. The server prices the order from the event; you "
             "never send a price.\n\n**Idempotency.** `idempotency_key` is required "
             f"({IDEM_MIN} to {IDEM_MAX} characters of `A-Za-z0-9_.:-`, scoped to the event). The same key with the "
-            "same email and `qty` returns the same order (safe retry). The same key with a different email or "
-            "quantity gives `400 bad_input`. Use a fresh random key per cart.\n\n"
+            "same email, name, phone and `qty` returns the same order (safe retry). The same key with a different "
+            "email, name, phone or quantity gives `400 bad_input`. Use a fresh random key per cart.\n\n"
+            "**Buyer details.** `name`, `email` and `phone` are checked on the server. The phone is required unless the "
+            "event has `require_phone` false; any phone given must be valid. A refused value answers `400` with its own "
+            "`error` code (`name_invalid`, `email_too_long`, `phone_too_short`, `phone_junk` ...) and `field`, the input "
+            "to mark. An address with a likely typo in the domain also carries `suggestion`: offer it, never apply it. "
+            "The details are shown to the venue only and never come back in the order.\n\n"
             f"**Holds.** A pending order holds its tickets for {hold_min} minutes (`hold_expires_at`); after that it "
             "becomes `expired` and the tickets go back on sale. A free event (`price_bani` 0) is `paid` at once and "
             f"returns the tickets; at most {engine.MAX_QTY} free tickets per email per event.\n\n"
@@ -1800,8 +1871,8 @@ def _paths(app, ex: Examples) -> dict:
             f"order. Rate limit: {_limit_text(app, 'checkout')} per IP address.\n\n"
             "Errors: `404` unknown event or private event without token, `409 sold_out` / `not_active`, `410 expired`, "
             "`503 payments_unavailable`.", [],
-            _body("CheckoutRequest", {"event_id": ex.EVENT_ID, "email": "buyer@example.com", "qty": 1,
-                                      "idempotency_key": "cart-0001-attempt-1"}),
+            _body("CheckoutRequest", {"event_id": ex.EVENT_ID, "name": "Ion Popescu", "email": "buyer@example.com",
+                                      "phone": "0722 123 456", "qty": 1, "idempotency_key": "cart-0001-attempt-1"}),
             {"200": _ok("The order (new, or the same one for a repeated `idempotency_key`).", "Order", ex.order()),
              "400": bad, "404": notfound, "409": conflict, "410": gone, "413": big, "415": media, "429": limited,
              "503": _resp_ref("Unavailable")}),
@@ -1953,8 +2024,13 @@ def _seating_operations(app, ex: Examples, d: dict) -> None:
     d["publishEvent"] = (
         desc + "\n\n**Reserved seating:** a seated event cannot be capped without hiding seats, so publishing one "
         f"with more than {trial_cap} seats while a free-trial slot is left answers `400 bad_input` and the slot is "
-        f"not used. Attach a layout of at most {trial_cap} seats to trial events.",
-        params, body, {**responses, "400": bad})
+        f"not used. Attach a layout of at most {trial_cap} seats to trial events, or send `{{\"paid\": true}}` to "
+        "publish the event as a paid one (`tier` `standard`, the flat fee and commission apply) without using a "
+        "free-trial slot.",
+        params, {"required": False, "content": {"application/json": {
+            "schema": _obj({"paid": _t("boolean", "`true`: publish as a paid event, no free-trial slot is taken. Default "
+                                       "`false`.", default=False)}, required=[]),
+            "example": {"paid": True}}}}, {**responses, "400": bad})
     desc, params, body, responses = d["getPublicEvent"]
     ok = responses["200"]["content"]["application/json"]
     responses = {**responses, "200": {"description": "The event.", "content": {"application/json": {
@@ -2005,7 +2081,7 @@ Human documentation with a quick start, curl and Python examples: `/developers`.
 - **Money** is an integer number of **bani** (1 RON = 100 bani), never a float. The currency is always RON.
 - **Errors** are `{{"error": code, "message": text}}` with a fitting HTTP status. Branch on `error`; `message` is for people and is translated with `?lang=ro|en` (or `Accept-Language`).
 - **Auth**: venue calls send `X-Venue-Key`; door scanner calls send `Authorization: Bearer <session>`; public calls (events, checkout, orders) send nothing; the payment webhook is signed.
-- **Idempotency**: `POST /api/checkout` by `idempotency_key` (same key + email + qty returns the same order); the payment webhook by `psp_event_id`; publishing is repeatable. `POST /api/venues` and `POST /api/events` are NOT idempotent.
+- **Idempotency**: `POST /api/checkout` by `idempotency_key` (same key + email + name + phone + qty returns the same order); the payment webhook by `psp_event_id`; publishing is repeatable. `POST /api/venues` and `POST /api/events` are NOT idempotent.
 - **Private events** are never listed. A missing, wrong or unneeded invite token on a private event looks exactly like an unknown event (`404 not_found`).
 - **Rate limits** (per IP address, in memory, `429` + `Retry-After`): create venue {rl['venue_create']}; checkout {rl['checkout']}; wrong keys or sessions {rl['auth_fail']}; wrong door codes {rl['login_fail']}; wrong invite tokens {rl['invite_fail']}.
 
@@ -2099,7 +2175,7 @@ _SH_PUBLIC = r'''curl -sS "$BASE/api/public/events/$EVENT_ID"
 _SH_CHECKOUT = r'''curl -sS -X POST "$BASE/api/checkout" \
   -H "Content-Type: application/json" \
   --data-binary @- <<EOF
-{"event_id":"$EVENT_ID","email":"buyer@example.com","qty":1,"idempotency_key":"cart-$EVENT_ID-1"}
+{"event_id":"$EVENT_ID","name":"Ion Popescu","email":"buyer@example.com","phone":"0722 123 456","qty":1,"idempotency_key":"cart-$EVENT_ID-1"}
 EOF
 '''
 _SH_WEBHOOK = r'''# the secret the server was started with (KRONVENUE_FAKE_WEBHOOK_SECRET), for example:
@@ -2151,7 +2227,7 @@ _SH_SEAT_QUOTE = r'''curl -sS "$BASE/api/public/events/$SEAT_EVENT_ID/quote?seat
 _SH_SEAT_CHECKOUT = r'''curl -sS -X POST "$BASE/api/checkout" \
   -H "Content-Type: application/json" \
   --data-binary @- <<EOF
-{"event_id":"$SEAT_EVENT_ID","email":"@MAIL@","qty":@QTY@,"seats":[@SEATS@],"idempotency_key":"@IDEM@-$SEAT_EVENT_ID"}
+{"event_id":"$SEAT_EVENT_ID","name":"Ion Popescu","email":"@MAIL@","phone":"0722 123 456","qty":@QTY@,"seats":[@SEATS@],"idempotency_key":"@IDEM@-$SEAT_EVENT_ID"}
 EOF
 '''
 _SH_SEAT_CANCEL = r'''curl -sS -X POST "$BASE/api/orders/$SEAT_ORDER_ID/cancel"
@@ -2317,8 +2393,8 @@ event = ok(call("POST", "/api/events", {"title": "Concert Indie Live", "starts_a
                                         "capacity": 50, "price_bani": 3000}, key), 201)
 ok(call("POST", f"/api/events/{event['id']}/publish", headers=key))
 
-order = ok(call("POST", "/api/checkout", {"event_id": event["id"], "email": "buyer@example.com", "qty": 1,
-                                          "idempotency_key": f"cart-{uuid.uuid4()}"}))
+order = ok(call("POST", "/api/checkout", {"event_id": event["id"], "name": "Ion Popescu", "email": "buyer@example.com",
+                                          "phone": "0722 123 456", "qty": 1, "idempotency_key": f"cart-{uuid.uuid4()}"}))
 print("order", order["order_id"], order["status"], order["total_bani"], "bani")
 
 # Play the payment provider: sign the exact bytes you send.
@@ -2363,6 +2439,7 @@ AUTH_KEY = {"none": "docs.auth_none", "venue": "docs.auth_key", "session": "docs
 # (error code, HTTP statuses, text key, retry key)
 ERROR_ROWS = [
     ("bad_input", "400", "docs.er_bad_input", "docs.er_retry_no"),
+    *[(code, "400", f"docs.er_{code.split('_')[0]}", "docs.er_retry_no") for code in buyer.API_CODES],
     ("bad_json", "400", "docs.er_bad_json", "docs.er_retry_no"),
     ("bad_payload", "400", "docs.er_bad_payload", "docs.er_retry_no"),
     ("unauthorized", "401", "docs.er_unauthorized", "docs.er_retry_no"),

@@ -63,7 +63,11 @@
 </main>
 
 <!-- Full-screen result -->
-<div id="result" class="result" hidden role="alertdialog" aria-modal="true" aria-labelledby="result-title" tabindex="-1">
+<div id="result" class="result" hidden role="alertdialog" aria-modal="true" aria-labelledby="result-title" aria-describedby="result-sub" tabindex="-1">
+  <div class="result-seat" id="result-seat" hidden>
+    <p class="result-seat-main" id="result-seat-main"></p>
+    <p class="result-seat-kind" id="result-seat-kind" hidden></p>
+  </div>
   <div class="result-icon" id="result-icon" aria-hidden="true"></div>
   <h2 id="result-title"></h2>
   <p id="result-sub"></p>

@@ -18,6 +18,7 @@ T0 = datetime(2030, 3, 10, 12, 0, tzinfo=timezone.utc)
 STARTS = "2030-06-01T20:00:00+00:00"
 IBAN = "RO49AAAA1B31007593840000"
 SECRET = "webhook-secret-for-tests"
+BUYER = {"name": "Ion Popescu", "phone": "0722 123 456"}  # name and (by default) phone are part of every checkout
 
 
 class Clock:
@@ -120,7 +121,7 @@ class Base(unittest.TestCase):
         return ev
 
     def checkout(self, ev, qty=1, email_addr="buyer@example.ro", invite=None, headers=None):
-        body = {"event_id": ev["id"], "email": email_addr, "qty": qty, "idempotency_key": f"k-{uuid.uuid4()}"}
+        body = {"event_id": ev["id"], "email": email_addr, "qty": qty, "idempotency_key": f"k-{uuid.uuid4()}", **BUYER}
         if invite:
             body["invite_token"] = invite
         return self.req("POST", "/api/checkout", body=body, headers=headers)
@@ -390,14 +391,22 @@ class ApiBasics(Base):
     def test_input_validation(self):
         key = self.venue()
         ev = self.event(key)
-        base = {"event_id": ev["id"], "email": "b@example.ro", "qty": 1, "idempotency_key": "abcdefgh-1"}
-        bad = [{"qty": 0}, {"qty": 11}, {"qty": "2"}, {"qty": True}, {"qty": 1.5}, {"email": "no-at"},
-               {"email": "a" * 300 + "@x.ro"}, {"idempotency_key": "short"}, {"idempotency_key": "x y z w v u t"},
+        base = {"event_id": ev["id"], "email": "b@example.ro", "qty": 1, "idempotency_key": "abcdefgh-1", **BUYER}
+        bad = [{"qty": 0}, {"qty": 11}, {"qty": "2"}, {"qty": True}, {"qty": 1.5},
+               {"idempotency_key": "short"}, {"idempotency_key": "x y z w v u t"},
                {"idempotency_key": "a" * 129}, {"event_id": "../x"}, {"event_id": 5}, {"invite_token": "t" * 200}]
         for patch in bad:
             r = self.req("POST", "/api/checkout", body={**base, **patch})
             self.assertEqual(r.status, 400, patch)
             self.assertEqual(r.json()["error"], "bad_input", patch)
+        # a refused name, email or phone has its own code and says which field to mark
+        for patch, code, field in (({"email": "no-at"}, "email_invalid", "email"),
+                                   ({"email": "a" * 300 + "@x.ro"}, "email_too_long", "email"),
+                                   ({"email": ""}, "email_required", "email"), ({"name": ""}, "name_required", "name"),
+                                   ({"name": "12345"}, "name_invalid", "name"), ({"phone": "abc"}, "phone_letters", "phone"),
+                                   ({"phone": "0000000000"}, "phone_junk", "phone"), ({"phone": ""}, "phone_required", "phone")):
+            r = self.req("POST", "/api/checkout", body={**base, **patch})
+            self.assertEqual((r.status, r.json()["error"], r.json()["field"]), (400, code, field), patch)
         self.assertEqual(self.req("POST", "/api/checkout", raw=b"{not json", ctype="application/json").status, 400)
         self.assertEqual(self.req("POST", "/api/checkout", raw=b"[]", ctype="application/json").status, 400)
         self.assertEqual(self.req("POST", "/api/checkout", raw=json.dumps(base).encode(), ctype="text/plain").status, 415)
@@ -445,7 +454,7 @@ class ApiBasics(Base):
         self.assertEqual(self.engine.get_order(order["order_id"])["status"], "pending")
         # without a provider a paid checkout cannot start
         r = call(live, "POST", "/api/checkout", body={"event_id": ev["id"], "email": "b@example.ro", "qty": 1,
-                                                       "idempotency_key": "abcdefgh-2"})
+                                                       "idempotency_key": "abcdefgh-2", **BUYER})
         self.assertEqual(r.status, 503)
         self.assertEqual(self.req("POST", f"/api/test-payments/{order['order_id']}/complete").status, 200)
 
@@ -467,7 +476,7 @@ class Flow(Base):
             self.assertNotIn(leaked, json.dumps(det))
         # checkout shows the final price including the fee
         r = self.req("POST", "/api/checkout", headers={"Accept-Language": "en"}, body={
-            "event_id": ev["id"], "email": "Buyer@Example.ro", "qty": 2, "idempotency_key": "idem-key-0001"})
+            "event_id": ev["id"], "email": "Buyer@Example.ro", "qty": 2, "idempotency_key": "idem-key-0001", **BUYER})
         self.assertEqual(r.status, 200, r.text)
         o = r.json()
         self.assertEqual((o["status"], o["subtotal_bani"], o["buyer_fee_bani"], o["total_bani"]),
@@ -477,7 +486,7 @@ class Flow(Base):
         self.assertNotIn("tickets", o)
         # idempotent
         again = self.req("POST", "/api/checkout", body={"event_id": ev["id"], "email": "Buyer@Example.ro", "qty": 2,
-                                                          "idempotency_key": "idem-key-0001"}).json()
+                                                          "idempotency_key": "idem-key-0001", **BUYER}).json()
         self.assertEqual(again["order_id"], o["order_id"])
         self.assertFalse(os.path.exists(self.outbox))  # nothing before payment
         paid = self.req("POST", o["payment"]["test_complete_path"], headers={"Accept-Language": "en"}).json()
@@ -524,7 +533,7 @@ class Flow(Base):
         key = self.venue()
         ev = self.event(key, "Jazz", price=0)
         r = self.req("POST", "/api/checkout?lang=ro", body={"event_id": ev["id"], "email": "f@example.ro", "qty": 3,
-                                                           "idempotency_key": "free-key-001"})
+                                                           "idempotency_key": "free-key-001", **BUYER})
         o = r.json()
         self.assertEqual((o["status"], o["total_bani"], len(o["tickets"])), ("paid", 0, 3))
         self.assertNotIn("payment", o)

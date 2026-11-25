@@ -113,6 +113,13 @@ video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cov
 .result p { margin: 0; font-size: clamp(1.4rem, 6vw, 2.2rem); font-weight: 600; text-wrap: balance; }
 .result .result-hint { font-size: 1rem; opacity: .9; margin-top: 24px; }
 .result-icon { font-size: clamp(5rem, 28vw, 10rem); line-height: 1; font-weight: 900; }
+/* the seat of a reserved-seating ticket: the first thing on the screen, in large type, above the status (general admission has none) */
+.result-seat { display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.result .result-seat-main { font-size: clamp(2.4rem, 12vw, 4.5rem); font-weight: 800; line-height: 1.05; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.result .result-seat-kind {
+  font-size: clamp(1.1rem, 5vw, 1.6rem); font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
+  padding: 4px 16px; border: 3px solid currentColor; border-radius: 999px;
+}
 .result.accepted { background: var(--ok); }
 .result.duplicate { background: var(--warn); color: var(--on-warn); }
 .result.rejected { background: var(--bad); }

@@ -1,0 +1,69 @@
+/* Bundles, merch and vouchers: the picker on the event page, the "Included with your ticket" part of the ticket page and the
+   /settings page. Only tokens from app.css (both themes follow them); no colour is written here. See docs/DESIGN.md. */
+
+/* ------------------------------------------------------------------ the picker on the event page */
+.bundles { display: grid; gap: var(--s4); }
+.bundles h3 { margin: 0; font-size: var(--fs-lg); }
+.bundle-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 19rem), 1fr)); align-items: start; }
+li.bundle { display: grid; gap: var(--s3); align-content: start; }
+li.bundle h3 { font-size: var(--fs-md); }
+li.bundle.soldout { border-style: dashed; }
+li.bundle .bundle-price { margin: 0; font-size: var(--fs-xl); font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+li.bundle .incl { margin: 0; }
+li.bundle .field { margin: 0; }
+li.bundle select { width: 100%; }
+.bundles .cart, .order-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--s2); }
+.bundles .cart li, .order-list li {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: var(--s2) var(--s4);
+  padding: var(--s2) 0; border-top: 1px dashed var(--line); max-width: none;
+}
+.bundles .cart li:first-child, .order-list li:first-child { border-top: 0; }
+.bundles .cart li > span, .order-list li > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.order-list strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.is-off { display: none !important; }
+.sum-card > .order-list { margin-bottom: var(--s3); }
+
+/* ------------------------------------------------------------------ the ticket page */
+.order-lines, .vouchers { margin-top: var(--s6); }
+.vouchers > h2 { margin-bottom: var(--s2); }
+.ticket.voucher .voucher-where { margin: 0; font-weight: 700; }
+.ticket.voucher h3 { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); overflow-wrap: anywhere; }
+
+/* ------------------------------------------------------------------ /settings */
+.tabs { display: flex; flex-wrap: wrap; gap: var(--s2); margin-bottom: var(--s4); }
+.tabs .tab {
+  min-height: 48px; padding: var(--s2) var(--s4); font: inherit; font-weight: 700; color: var(--fg); cursor: pointer;
+  background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-btn);
+}
+.tabs .tab[aria-selected="true"] { background: var(--mint); color: var(--on-mint); border-color: var(--mint-edge); }
+.tabs .tab:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.panel { display: grid; gap: var(--s4); }
+.panel > h2, .panel > p { margin: 0; }
+.panel .box { padding: var(--s6); border: 2px dashed var(--line-strong); border-radius: var(--r-card); max-width: none; }
+.panel .form { display: grid; gap: var(--s3); }
+.panel .form h3, .panel .form h4 { margin: 0; }
+.panel .form .field { margin: 0; }
+.panel .card h3 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0 0 var(--s2); overflow-wrap: anywhere; }
+.panel li.off { opacity: .75; border-style: dashed; }
+.panel .templates { list-style: none; padding: 0; margin: 0; display: flex; flex-wrap: wrap; gap: var(--s2); }
+.panel .templates li { max-width: none; }
+.panel .variants, .panel .variant-rows, .panel .bundle-rows, .panel .station-log { list-style: none; padding: 0; margin: 0 0 var(--s3); display: grid; gap: var(--s2); }
+.panel .variant {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(5rem, 7rem) auto auto; align-items: center; gap: var(--s2); max-width: none;
+}
+.panel .variant .variant-label { overflow-wrap: anywhere; font-weight: 700; }
+.panel .variant input { min-width: 0; }
+.panel .variant-rows li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(5rem, 7rem) auto; gap: var(--s2); align-items: center; max-width: none; }
+.panel .bundle-rows li.row { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; max-width: none; }
+.panel .bundle-rows li.row > input[type="text"], .panel .bundle-rows li.row > select { flex: 1 1 10rem; min-width: 0; }
+.panel .bundle-rows li.row > input[type="number"] { flex: 0 0 5rem; width: 5rem; }
+.panel .inline { display: inline-flex; align-items: center; gap: var(--s2); }
+.panel .station-log li { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s4); max-width: none; }
+.panel .add-variant { display: grid; gap: var(--s2); margin-top: var(--s2); }
+.panel details.more { margin-top: var(--s3); }
+.panel details.more > summary { cursor: pointer; font-weight: 700; min-height: 44px; display: flex; align-items: center; }
+@media (max-width: 520px) {
+  .panel .variant { grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 6rem); }
+  .panel .variant .variant-label { grid-column: 1 / -1; }
+}
+@media print { .tabs, .actions { display: none; } }

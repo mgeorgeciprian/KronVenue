@@ -17,6 +17,8 @@ MASTER = b"test-master-secret"
 T0 = datetime(2030, 3, 10, 12, 0, tzinfo=timezone.utc)
 STARTS = "2030-06-01T20:00:00+00:00"
 SECRET = "webhook-secret-for-tests"
+# What every online checkout must send besides the email since the buyer-details change: name and (by default) phone.
+BUYER = {"name": "Ion Popescu", "phone": "0722 123 456"}
 
 
 class Clock:
@@ -147,5 +149,5 @@ class ApiCase(unittest.TestCase):
         return ev
 
     def checkout(self, ev, qty=1, email="buyer@example.ro", idem=None, ip="10.0.0.1"):
-        body = {"event_id": ev["id"], "email": email, "qty": qty, "idempotency_key": idem or f"k-{uuid.uuid4()}"}
+        body = {"event_id": ev["id"], "email": email, "qty": qty, "idempotency_key": idem or f"k-{uuid.uuid4()}", **BUYER}
         return self.req("POST", "/api/checkout", body=body, ip=ip)

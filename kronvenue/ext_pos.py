@@ -5,6 +5,8 @@ tables, tabs or kitchen. The POS never issues fiscal receipts (Romanian cash-reg
 receipt says so, in both languages.
 
 Tables (created lazily by `ensure_schema`): pos_items, pos_devices, pos_sessions, pos_sales. All money is integer bani.
+The merch variants of ext_bundles (merch_variants: sizes, formats) are listed in the catalog and sold here too, from the
+SAME stock row as the online shop (a conditional UPDATE in the sale's transaction); a failed sale or a refund puts them back.
 
 Venue manager (header X-Venue-Key)
   GET/POST   /api/pos/items            GET/PUT/PATCH/DELETE /api/pos/items/{id}   (DELETE = deactivate)
@@ -130,7 +132,8 @@ _RO = {
     "pos.err_out_of_stock": "Stoc insuficient: {name}.",
     "pos.err_event_unavailable": "Evenimentul nu este disponibil pentru vânzare la casă.",
     "pos.err_event_private": "Evenimentele private nu se vând la casă.",
-    "pos.err_event_seated": "Evenimentele cu locuri rezervate nu se vând la casă: {title}.",
+    "pos.err_event_seated": "{title} are locuri numerotate, iar la casă nu se poate alege un loc. Biletele se vând doar "
+                            "online: cumpărătorul își alege locul pe harta sălii, de pe pagina evenimentului.",
     "pos.err_event_started": "Evenimentul a început deja: {title}.",
     "pos.err_sold_out": "Nu mai sunt bilete: {title}.",
     "pos.err_sale_in_progress": "Vânzarea este în curs. Încearcă din nou peste câteva secunde.",
@@ -210,7 +213,8 @@ _EN = {
     "pos.err_out_of_stock": "Not enough stock: {name}.",
     "pos.err_event_unavailable": "The event is not available for sale at the door.",
     "pos.err_event_private": "Private events cannot be sold at the door.",
-    "pos.err_event_seated": "Events with reserved seating cannot be sold at the door: {title}.",
+    "pos.err_event_seated": "{title} has numbered seats, and the till cannot choose a seat. Tickets for it are sold only "
+                            "online: the buyer picks a seat on the seat map of the event page.",
     "pos.err_event_started": "The event has already started: {title}.",
     "pos.err_sold_out": "No tickets left: {title}.",
     "pos.err_sale_in_progress": "The sale is still in progress. Try again in a few seconds.",
@@ -328,6 +332,16 @@ def _round_div(n: int, d: int) -> int:
 def _vat_included(gross_bani: int, rate_bps: int) -> int:
     """VAT contained in a price that already includes it."""
     return _round_div(gross_bani * rate_bps, 10_000 + rate_bps)
+
+
+def _variant_name(row) -> str:
+    """'Tricou (M)': what the till shows for a merch variant of the bundles catalogue."""
+    return f"{row['name_ro']} ({row['label']})" if row["label"] else row["name_ro"]
+
+
+def _pos_category(category: str) -> str:
+    """The till has two item categories: food and drink stay 'concession', everything else is 'merch'."""
+    return "concession" if category == "concession" else "merch"
 
 
 def _need_text(value, key: str, n: int) -> str:
@@ -781,6 +795,10 @@ class Pos:
                                    "ORDER BY category, name, id", (vid,)).fetchall()
         items = [{k: v for k, v in self.item_view(r).items() if k not in ("active", "created_at", "updated_at")}
                  for r in rows]
+        # The merch catalogue of the bundles extension (sizes, formats) is sold here too, from the SAME stock row as online.
+        items += [{"id": r["vid"], "name": _variant_name(r), "category": _pos_category(r["category"]),
+                   "price_bani": r["price_bani"], "vat_rate_bps": r["vat_rate_bps"], "stock": r["stock"]}
+                  for r in self._merch_variants(self.conn(), vid)]
         return json_response({
             "venue": {"id": vid, "name": venue.get("name")}, "device": {"id": s["device_id"], "name": s["device_name"]},
             "items": items, "events": self.todays_events(vid), "now": self.now_s(),
@@ -840,6 +858,22 @@ class Pos:
         with self.tx() as c:
             for item_id, qty in items.items():
                 row = c.execute("SELECT * FROM pos_items WHERE id = ? AND venue_id = ?", (item_id, venue_id)).fetchone()
+                if row is None:  # not a POS item: maybe a merch variant (shared stock with the online shop)
+                    variant = next(iter(self._merch_variants(c, venue_id, item_id)), None)
+                    if variant is not None:
+                        got = c.execute(
+                            "UPDATE merch_variants SET stock = CASE WHEN stock IS NULL THEN NULL ELSE stock - ? END "
+                            "WHERE id = ? AND venue_id = ? AND active = 1 AND (stock IS NULL OR stock >= ?)",
+                            (qty, item_id, venue_id, qty))
+                        if got.rowcount != 1:
+                            raise ApiError(409, "out_of_stock", "pos.err_out_of_stock", name=_variant_name(variant))
+                        total = variant["price_bani"] * qty
+                        item_total += total
+                        lines.append({"type": "item", "category": _pos_category(variant["category"]), "item_id": item_id,
+                                      "name": _variant_name(variant), "qty": qty, "unit_price_bani": variant["price_bani"],
+                                      "total_bani": total, "vat_rate_bps": variant["vat_rate_bps"],
+                                      "vat_bani": _vat_included(total, variant["vat_rate_bps"]), "merch_variant": True})
+                        continue
                 if row is None:  # another venue's item looks exactly like a missing one
                     raise ApiError(404, "not_found", "pos.err_nf_item")
                 if not row["active"]:
@@ -860,6 +894,31 @@ class Pos:
                       (sale_id, venue_id, device_id, idem, sig, json.dumps(lines, separators=(",", ":")),
                        item_total + ticket_total, method, now))
         return lines, item_total
+
+    def _merch_variants(self, c, venue_id: str, only: str | None = None) -> list:
+        """Active variants of the venue's merch catalogue (kronvenue/bundles_core.py), or one of them by id. Empty when the
+        bundles extension has not created its tables."""
+        sql = ("SELECT v.id AS vid, v.label, v.stock, i.name_ro, i.category, i.price_bani, i.vat_rate_bps "
+               "FROM merch_variants v JOIN merch_items i ON i.id = v.item_id "
+               "WHERE v.venue_id = ? AND v.active = 1 AND i.active = 1")
+        params: list = [venue_id]
+        if only is not None:
+            sql += " AND v.id = ?"
+            params.append(only)
+        try:
+            return c.execute(sql + " ORDER BY i.category, i.name_ro, v.position, v.id", params).fetchall()
+        except sqlite3.OperationalError:
+            return []
+
+    @staticmethod
+    def _give_back(c, ln: dict, venue_id: str) -> None:
+        """Put the stock of one item line back (a failed sale, a refund): the POS item or the merch variant it came from."""
+        if ln.get("merch_variant"):
+            c.execute("UPDATE merch_variants SET stock = stock + ? WHERE id = ? AND venue_id = ? AND stock IS NOT NULL",
+                      (ln["qty"], ln["item_id"], venue_id))
+        else:
+            c.execute("UPDATE pos_items SET stock = stock + ? WHERE id = ? AND venue_id = ? AND stock IS NOT NULL",
+                      (ln["qty"], ln["item_id"], venue_id))
 
     def _reserve_tickets(self, sale_id, venue_id, ticket_lines, events) -> list[dict]:
         """Phase 2: sell tickets through the engine (shared stock). Returns the engine orders, in order."""
@@ -927,8 +986,7 @@ class Pos:
                 if row is not None and row["status"] == "pending":
                     for ln in json.loads(row["lines"]):
                         if ln["type"] == "item":
-                            c.execute("UPDATE pos_items SET stock = stock + ? WHERE id = ? AND venue_id = ? "
-                                      "AND stock IS NOT NULL", (ln["qty"], ln["item_id"], venue_id))
+                            self._give_back(c, ln, venue_id)
                     c.execute("DELETE FROM pos_sales WHERE id = ? AND status = 'pending'", (sale_id,))
         except Exception as e:  # noqa: BLE001
             log.error("pos abort (stock) failed: %s", type(e).__name__)
@@ -1113,8 +1171,7 @@ class Pos:
                 if flipped.rowcount == 1:
                     for ln in json.loads(row["lines"]):
                         if ln["type"] == "item":
-                            c.execute("UPDATE pos_items SET stock = stock + ? WHERE id = ? AND venue_id = ? "
-                                      "AND stock IS NOT NULL", (ln["qty"], ln["item_id"], vid))
+                            self._give_back(c, ln, vid)
         return self.sale_response(self._sale_row(sale_id, vid), req.lang, 200, manager=True)
 
     # ------------------------------------------------------------------ shift reports

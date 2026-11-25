@@ -29,6 +29,7 @@
     totals.appendChild(stat(t('dash.free_left'), d.venue.free_events_left + ' / ' + d.venue.free_events_total));
     var list = $('events');
     list.textContent = '';
+    hallRows = {};
     $('none').hidden = d.events.length > 0;
     d.events.forEach(function (r) {
       var e = r.event, isPrivate = e.visibility === 'private';
@@ -44,7 +45,9 @@
       if (!isPrivate && e.status === 'published') {
         actions.appendChild(h('a', { 'class': 'btn', href: '/e/' + encodeURIComponent(e.id) }, t('dash.open')));
       }
-      list.appendChild(h('li', { 'class': 'card evrow' }, [
+      if (e.status === 'draft') actions.appendChild(hallLink(e, 'hall.design', 'hall.design_aria')); /* hall designer (ext_hall) */
+      hallRows[e.id] = { actions: actions, e: e };
+      var li = h('li', { 'class': 'card evrow' }, [
         title,
         h('p', { 'class': 'muted' }, KV.when(e.starts_at)),
         /* quiet bar: sold out of capacity */
@@ -56,10 +59,26 @@
           row(t('dash.comm'), KV.money(r.commission_bani))
         ]),
         actions
-      ]));
+      ]);
+      list.appendChild(li);
+      if (KV.images) KV.images.mount(li, e); /* images manager (imagemgr.js): poster and gallery of this event */
+      if (KV.bundlesDash) KV.bundlesDash.mount(li, e); /* bundlesdash.js: pack list and redeemed vouchers of this event */
     });
     $('login').hidden = true;
     $('board').hidden = false;
+    /* published events that have numbered seats get "View hall" (the hall designer shows them read-only, with sold and held seats) */
+    KV.api('/api/venues/me/halls', { auth: true }).then(function (r) {
+      if (!r.ok || !r.data || !r.data.halls) return;
+      r.data.halls.forEach(function (x) {
+        var row = hallRows[x.event_id];
+        if (row && row.e.status !== 'draft') row.actions.appendChild(hallLink(row.e, 'hall.view', 'hall.view_aria'));
+      });
+    });
+  }
+
+  var hallRows = {};
+  function hallLink(e, label, aria) {
+    return h('a', { 'class': 'btn', href: '/hall/' + encodeURIComponent(e.id), 'aria-label': t(aria, { title: e.title }) }, t(label));
   }
 
   function load() {

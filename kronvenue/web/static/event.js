@@ -10,9 +10,19 @@
   var testMode = root.dataset.testMode === '1';
   var invite = new URLSearchParams(location.search).get('invite');
   var seatApi = window.KV_SEATS || null; /* set by seatmap.js on an event with a seat layout: the chosen seats are the order */
-  /* same rule as the server: one mailbox, no characters that add recipients to a mail header */
-  var EMAIL_RE = /^[^@\s,;:<>()[\]\\"\x00-\x1f\x7f]{1,64}@[^@\s,;:<>()[\]\\"\x00-\x1f\x7f]{1,255}\.[^@\s,;:<>()[\]\\"\x00-\x1f\x7f]{2,}$/;
+  /* name, email and phone are checked with the server's own rules (validate.js, KV_VALID); without that script the
+     server alone decides. The server checks everything again whatever happens here. */
+  var V = window.KV_VALID || null;
+  var askPhone = form.dataset.requirePhone === '1';
+  var FIELDS = ['name', 'email', 'phone'];
+  var dirty = {};
   var idem = null, idemFor = '', busy = false;
+
+  /* bundles.js (only on an event with bundles or add-ons) sets window.KV_BUNDLES; it is looked up when needed because it loads
+     after this script. With bundles chosen the plain ticket count may be 0 and the server's quote prices the whole order. */
+  function bundles() { var b = window.KV_BUNDLES; return b && b.active() ? b : null; }
+  function minQty() { var b = window.KV_BUNDLES; return b && b.tickets() > 0 ? 0 : 1; }
+  function maxPlain() { var b = window.KV_BUNDLES; return Math.min(max, 10) - (b ? b.tickets() : 0); }
 
   function qty() {
     if (seatApi) return seatApi.selected().length;
@@ -20,8 +30,14 @@
     return isNaN(n) ? 1 : n;
   }
   /* seat events: the server prices the chosen seats ([subtotal, fee, total], null until it answers) */
-  function isFree() { var q = seatApi && seatApi.quote(); return seatApi ? !!q && q[2] === 0 : free; }
+  function isFree() {
+    var b = bundles();
+    if (b) return b.total() === 0;
+    var q = seatApi && seatApi.quote(); return seatApi ? !!q && q[2] === 0 : free;
+  }
   function render() {
+    var b = bundles();
+    if (b) { b.render(qty()); return; }
     var n = seatApi ? qty() : Math.min(Math.max(qty(), 1), Math.min(max, 10));
     var q = seatApi ? seatApi.quote() : quotes[n - 1];
     if ($('sum-qty')) {
@@ -35,30 +51,89 @@
   }
   function checkQty() {
     var n = qty(), msg = $('qty-msg');
+    var lo = minQty(), hi = maxPlain();
     var good = seatApi ? n >= 1 && n <= Math.min(max, 10)
-      : n >= 1 && n <= max && n <= 10 && /^\d+$/.test($('qty').value.trim());
-    msg.textContent = good ? '' : (seatApi ? t('seat.js_pick') : t('js.v_qty', { n: Math.min(max, 10) }));
+      : n >= lo && n <= hi && n <= 10 && /^\d+$/.test($('qty').value.trim());
+    if (!seatApi) { $('qty').min = String(lo); $('qty').max = String(Math.max(hi, lo)); }
+    msg.textContent = good ? '' : (seatApi ? t('seat.js_pick')
+      : lo === 0 || hi < Math.min(max, 10) ? t('bundle.js_plain_range', { lo: lo, hi: Math.max(hi, 0) }) : t('js.v_qty', { n: Math.min(max, 10) }));
     msg.className = 'msg' + (good ? '' : ' bad');
     $('qty').setAttribute('aria-invalid', good ? 'false' : 'true');
     if (good) render();
     return good;
   }
-  function checkEmail() {
-    var v = $('email').value.trim(), msg = $('email-msg');
-    var good = EMAIL_RE.test(v) && v.length <= 254;
-    msg.textContent = good || !v ? '' : t('js.v_email');
-    msg.className = 'msg' + (good || !v ? '' : ' bad');
-    $('email').setAttribute('aria-invalid', good || !v ? 'false' : 'true');
-    return good;
+
+  /* ---- buyer fields: message under the field, aria-invalid, "did you mean" for the email ---- */
+  function showField(id, text) {
+    var msg = $(id + '-msg');
+    msg.textContent = text || '';
+    msg.className = 'msg' + (text ? ' bad' : '');
+    $(id).setAttribute('aria-invalid', text ? 'true' : 'false');
   }
+  function showSuggestion(address) {
+    var btn = $('email-suggest');
+    if (!btn) return;
+    btn.hidden = !address;
+    btn.textContent = address ? t('buyer.did_you_mean', { email: address }) : '';
+    btn.dataset.address = address || '';
+  }
+  /* {ok, value} for a field (the message is shown under it when it is not acceptable). `suggest`: also offer the
+     "did you mean" fix for the email (on leaving the field and on submit, not on every key) */
+  function checkField(id, suggest) {
+    var el = $(id), raw = el.value, r;
+    if (!V) return { ok: true, value: raw.trim() };
+    if (id === 'phone' && !askPhone && !raw.trim()) r = { ok: true, value: '' };
+    else r = V[id](raw);
+    showField(id, r.ok ? '' : t(V.errKey(r.code)));
+    if (id === 'email') showSuggestion(suggest ? (r.ok ? V.suggestEmail(raw) : (r.suggestion || null)) : null);
+    return r;
+  }
+  function onBlur(id) {
+    dirty[id] = true;
+    if (id === 'phone' && V && $(id).value) $(id).value = V.formatPhoneLive($(id).value);
+    checkField(id, true);
+  }
+  /* '0722123456' becomes '0722 123 456' while typing; the caret stays after the same digit */
+  function liveFormatPhone(inputType) {
+    var el = $('phone');
+    if (!V || (inputType || '').indexOf('delete') === 0) return;
+    var v = el.value, f = V.formatPhoneLive(v);
+    if (f === v) return;
+    var pos = el.selectionStart, keep = 0, i;
+    if (pos !== null && pos !== undefined && document.activeElement === el) {
+      for (i = 0; i < pos; i++) if (/[0-9+]/.test(v.charAt(i))) keep++;
+    } else { pos = null; }
+    el.value = f;
+    if (pos !== null) {
+      var at = 0;
+      for (i = 0; i < f.length && keep > 0; i++) { at = i + 1; if (/[0-9+]/.test(f.charAt(i))) keep--; }
+      try { el.setSelectionRange(at, at); } catch (e) { /* a field type without a caret: nothing to restore */ }
+    }
+  }
+  FIELDS.forEach(function (id) {
+    var el = $(id);
+    el.addEventListener('blur', function () { onBlur(id); });
+    el.addEventListener('input', function (e) {
+      if (id === 'phone') liveFormatPhone(e && e.inputType);
+      if (id === 'email') showSuggestion(null);   /* a suggestion belongs to the text it was made for */
+      if (dirty[id] || $(id + '-msg').textContent) { dirty[id] = true; checkField(id); }   /* once shown, an error goes away as soon as it is fixed */
+    });
+  });
+  if ($('email-suggest')) $('email-suggest').addEventListener('click', function () {
+    var address = this.dataset.address;
+    if (!address) return;
+    $('email').value = address;
+    dirty.email = true;
+    checkField('email');
+    $('email').focus();
+  });
   if (seatApi) {
     seatApi.onChange(function () { if ($('qty-msg').textContent) checkQty(); render(); });
   } else {
-    $('qty-minus').addEventListener('click', function () { $('qty').value = Math.max(1, qty() - 1); checkQty(); });
-    $('qty-plus').addEventListener('click', function () { $('qty').value = Math.min(max, qty() + 1); checkQty(); });
+    $('qty-minus').addEventListener('click', function () { $('qty').value = Math.max(minQty(), qty() - 1); checkQty(); });
+    $('qty-plus').addEventListener('click', function () { $('qty').value = Math.min(Math.max(maxPlain(), minQty()), qty() + 1); checkQty(); });
     $('qty').addEventListener('input', checkQty);
   }
-  $('email').addEventListener('input', checkEmail);
 
   function go(orderId) { location.href = '/t/' + encodeURIComponent(orderId); }
 
@@ -89,24 +164,39 @@
     ev.preventDefault();
     if (busy) return;
     $('buy-err').textContent = '';
-    var okQty = checkQty(), okMail = checkEmail();
+    var okQty = checkQty();
+    var checked = {}, firstBad = null;   /* every field shows its own message; focus goes to the first wrong one */
+    FIELDS.forEach(function (id) { dirty[id] = true; checked[id] = checkField(id, true); if (!checked[id].ok && !firstBad) firstBad = id; });
     if (!okQty) { if (seatApi) seatApi.focus(); else $('qty').focus(); return; }
-    if (!okMail) { $('email-msg').textContent = $('email').value.trim() ? t('js.v_email') : t('js.v_required'); $('email-msg').className = 'msg bad'; $('email').focus(); return; }
+    if (firstBad) { $(firstBad).focus(); return; }
     var ack = $('ack');
     if (!isFree() && ack && !ack.checked) { $('ack-msg').textContent = t('js.v_ack'); $('ack-msg').className = 'msg bad'; ack.focus(); return; }
-    var n = qty(), email = $('email').value.trim();
+    var n = qty(), email = checked.email.value, who = checked.name.value, tel = checked.phone.value;
     var picked = seatApi ? seatApi.selected().sort() : null;
-    var sig = n + '|' + email.toLowerCase() + (picked ? '|' + picked.join(',') : '');
+    /* a new key whenever anything the server compares on a replay changes: the same key with other details is refused */
+    var withLines = bundles();
+    var sig = n + '|' + email.toLowerCase() + '|' + who + '|' + tel + (picked ? '|' + picked.join(',') : '')
+      + (withLines ? '|' + JSON.stringify(withLines.lines()) : '');
     if (!idem || sig !== idemFor) { idem = KV.randomId(); idemFor = sig; }
     busy = true; KV.busy($('buy-btn'), true);
-    var body = { event_id: root.dataset.eventId, email: email, qty: n, idempotency_key: idem };
+    var body = { event_id: root.dataset.eventId, name: who, email: email, qty: n, idempotency_key: idem };
+    if (tel) body.phone = tel;
     if (picked) body.seats = picked;
+    if (withLines) body.lines = withLines.lines();   /* bundles and add-ons: the server prices and checks them again */
     if (invite) body.invite_token = invite;
     api('/api/checkout', { method: 'POST', body: body }).then(function (r) {
       busy = false; KV.busy($('buy-btn'), false);
       if (!r.ok) {
+        var d = r.data || {};
+        if (FIELDS.indexOf(d.field) >= 0) {   /* the server refused one of the three: say so under that field */
+          showField(d.field, KV.errMsg(r));
+          if (d.field === 'email') showSuggestion(d.suggestion || null);
+          $(d.field).focus();
+          return;
+        }
         $('buy-err').textContent = KV.errMsg(r);
         if (seatApi && r.data && r.data.error === 'seat_taken') seatApi.refresh(); /* drop the seats someone else took */
+        if (withLines && r.data && r.data.error === 'sold_out') withLines.refresh(); /* a size ran out: show the new stock */
         return;
       }
       if (r.data.status === 'paid') { go(r.data.order_id); return; }
@@ -115,5 +205,7 @@
       showPayment(r.data);
     });
   });
+  /* the handle bundles.js uses to tell this page that the chosen bundles changed */
+  window.KV_EVENT = { render: checkQty, maxTickets: function () { return Math.min(max, 10); } };
   render();
 })();

@@ -15,7 +15,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import i18n, pricing
+from . import buyer, i18n, pricing  # noqa: F401  (importing buyer registers the buyer.* texts used below)
 from .i18n import MONTHS, tr
 
 QR_LIB_URL = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"
@@ -67,10 +67,13 @@ def fmt_when(iso: str, lang: str = "ro") -> str:
 # --------------------------------------------------------------------------- layout
 
 def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noindex: bool = False,
-           page: str = "", styles=()) -> str:
-    """`title` is raw text (escaped here once). `styles` are extra stylesheets from /static/ (seatmap.css)."""
+           page: str = "", styles=(), head: str = "") -> str:
+    """`title` is raw text (escaped here once). `styles` are extra stylesheets from /static/ (seatmap.css).
+    `head` is ready-made markup for the head (Open Graph tags from ext_posters; its values are escaped by the caller)."""
     other = "en" if lang == "ro" else "ro"
     robots = '<meta name="robots" content="noindex, nofollow">' if noindex else ""
+    if head:
+        robots = f"{robots}\n{head}" if robots else head
     extra_css = "".join(f'\n<link rel="stylesheet" href="/static/{esc(s)}">' for s in styles)
     ext = "".join(f'<script src="{esc(u)}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
                   for u in ext_scripts)
@@ -95,6 +98,7 @@ def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noin
     <nav aria-label="{L(lang, 'nav.aria')}">
       <a href="/start">{L(lang, 'nav.start')}</a>
       <a href="/dashboard">{L(lang, 'nav.dash')}</a>
+      <a href="/settings">{L(lang, 'ui.nav_settings')}</a>
       <a href="/scan/">{L(lang, 'nav.scan')}</a>
       <button type="button" id="theme-toggle" class="theme" hidden aria-pressed="false" aria-label="{L(lang, 'ui.theme')}"><span aria-hidden="true"></span></button>
       <a id="lang-toggle" class="lang" href="?lang={esc(other)}" data-lang="{esc(other)}" hreflang="{esc(other)}" lang="{esc(other)}" aria-label="{L(lang, 'lang.switch_label')}">{L(lang, 'lang.switch')}</a>
@@ -144,7 +148,10 @@ def _event_card(lang: str, ev: dict) -> str:
     price = L(lang, "common.free") if not ev.get("price_bani") else esc(money(ev["price_bani"], lang))
     v = ev.get("venue") or {}
     place = ", ".join(x for x in (v.get("name"), v.get("city")) if x)
-    return (f'<li class="card ev">{date_block(lang, ev["starts_at"])}'
+    poster = ev.get("poster")  # {'url', 'width', 'height'} from ext_posters: a banner on the card, the stub stays as it was
+    img = (f'<img class="ev-img" src="{esc(poster["url"])}" width="{int(poster["width"])}" height="{int(poster["height"])}" '
+           f'alt="" loading="lazy" decoding="async">') if poster else ""
+    return (f'<li class="card ev{" has-img" if poster else ""}">{img}{date_block(lang, ev["starts_at"])}'
             f'<a class="ev-title" href="/e/{esc(ev["id"])}">{esc(ev["title"])}</a>'
             f'<span class="muted">{esc(fmt_when(ev["starts_at"], lang))}</span>'
             f'<span class="muted">{esc(place)}</span><strong>{price}</strong></li>')
@@ -192,12 +199,15 @@ def landing(lang: str, events: list[dict]) -> str:
 # --------------------------------------------------------------------------- onboarding wizard
 
 def _field(lang: str, fid: str, label_key: str, *, type_: str = "text", hint_key: str = "",
-           extra: str = "", wrap_attrs: str = "") -> str:
+           extra: str = "", wrap_attrs: str = "", after: str = "", desc_extra: str = "") -> str:
+    """`after`: markup placed under the message (the email typo suggestion); `desc_extra`: its id, added to aria-describedby."""
     hint = f'<p class="hint" id="{fid}-hint">{L(lang, hint_key)}</p>' if hint_key else ""
     desc = f"{fid}-hint {fid}-msg" if hint_key else f"{fid}-msg"
+    if desc_extra:
+        desc += f" {desc_extra}"
     return (f'<div class="field"{wrap_attrs}><label for="{fid}">{L(lang, label_key)}</label>'
             f'<input id="{fid}" name="{fid}" type="{type_}" aria-describedby="{desc}" {extra}>'
-            f'{hint}<p class="msg" id="{fid}-msg" role="status"></p></div>')
+            f'{hint}<p class="msg" id="{fid}-msg" role="status"></p>{after}</div>')
 
 
 def start_page(lang: str) -> str:
@@ -217,7 +227,7 @@ def start_page(lang: str) -> str:
     ])
     s4 = "".join([
         _field(lang, "title", "wiz.f_title", extra='maxlength="200" required'),
-        _field(lang, "starts_at", "wiz.f_when", type_="datetime-local", extra="required"),
+        _field(lang, "starts_at", "wiz.f_when", type_="datetime-local", hint_key="buyer.date_hint", extra="required"),
         _field(lang, "ev_capacity", "wiz.f_count", type_="number",
                extra='inputmode="numeric" min="1" max="5000" step="1" required'),
         _field(lang, "price", "wiz.f_price", hint_key="wiz.f_price_hint", extra='inputmode="decimal" value="30" required'),
@@ -275,6 +285,11 @@ def start_page(lang: str) -> str:
       <label for="private">{L(lang, 'wiz.f_private')}</label>
       <p class="hint" id="private-hint">{L(lang, 'wiz.f_private_hint')}</p>
     </div>
+    <div class="field check">
+      <input id="require_phone" name="require_phone" type="checkbox" checked aria-describedby="require_phone-hint">
+      <label for="require_phone">{L(lang, 'buyer.f_require_phone')}</label>
+      <p class="hint" id="require_phone-hint">{L(lang, 'buyer.f_require_phone_hint')}</p>
+    </div>
     <p class="error" id="err4" role="alert"></p>
     <button class="btn primary big" type="submit">{L(lang, 'wiz.publish')}</button>
   </form>
@@ -295,7 +310,7 @@ def start_page(lang: str) -> str:
 </section>
 </div>
 """
-    return layout(lang, tr(lang, "wiz.title"), body, scripts=("start.js",), noindex=True, page="start")
+    return layout(lang, tr(lang, "wiz.title"), body, scripts=("validate.js", "start.js"), noindex=True, page="start")
 
 
 # --------------------------------------------------------------------------- public event page
@@ -328,10 +343,14 @@ def _seat_picker(lang: str, ev: dict, seating: dict) -> str:
   </section>"""
 
 
-def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, seating: dict | None = None) -> str:
+def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, seating: dict | None = None,
+               media: dict | None = None) -> str:
     """`ev` is the API's public event view. `on_sale_reason` is '' when tickets can be bought,
     else 'sold_out' or 'ended'. `seating` is set for an event with a seat layout (ext_seating): the quantity
-    stepper is replaced by the seat picker and the price comes from the chosen seats, not from `ev['quotes']`."""
+    stepper is replaced by the seat picker and the price comes from the chosen seats, not from `ev['quotes']`.
+    `media` (ext_posters, via App.event_media): {'top': poster and thumbnails, 'head': Open Graph tags, 'scripts': (...)};
+    all of it is built and escaped by the extension, and an event without images renders exactly as before."""
+    media = media or {}
     seated = seating is not None
     quotes = ev.get("quotes") or []
     max_qty = max(1, min(10, int(ev["remaining"])))
@@ -354,7 +373,7 @@ def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, sea
                     f'<p class="msg" id="ack-msg" role="status"></p></div>')
         sum_what = (f'<span id="sum-qty">0</span>' if seated
                     else f'<span id="sum-qty">1</span> &times; {price_txt}')
-        sum_block = "" if free else f"""
+        sum_block = "" if free and not media.get("bundles") else f"""
   <div class="card sum-card" aria-labelledby="sum-h">
     <h3 id="sum-h">{L(lang, 'event.sum_h')}</h3>
     <dl class="sum" aria-live="polite">
@@ -380,10 +399,26 @@ def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, sea
     </div>
     <p class="msg" id="qty-msg" role="status"></p>
   </div>"""
+        ask_phone = bool(ev.get("require_phone", True))  # the venue can turn the phone question off for an event
+        # name, email, phone: the browser checks them as the server does (validate.js) and shows each message under its field
+        suggest = ('<p class="suggest" id="email-suggest-line" role="status">'
+                   '<button type="button" class="suggest-btn" id="email-suggest" hidden></button></p>')
+        buyer_fields = "".join([
+            _field(lang, 'name', 'buyer.name_l', hint_key='buyer.name_hint',
+                   extra='autocomplete="name" autocapitalize="words" spellcheck="false" maxlength="80" required'),
+            _field(lang, 'email', 'event.email', type_='email', hint_key='event.email_hint', after=suggest,
+                   desc_extra='email-suggest-line',
+                   extra='autocomplete="email" inputmode="email" autocapitalize="none" spellcheck="false" maxlength="254" required'),
+            _field(lang, 'phone', 'buyer.phone_l' if ask_phone else 'buyer.phone_l_opt', type_='tel',
+                   hint_key='buyer.phone_hint',
+                   extra='autocomplete="tel" inputmode="tel" maxlength="30"' + (' required' if ask_phone else '')),
+        ])
         buy = f"""
-<form id="buy" novalidate data-max="{max_qty}" data-free="{1 if free else 0}">
+<form id="buy" novalidate data-max="{max_qty}" data-free="{1 if free else 0}" data-require-phone="{1 if ask_phone else 0}">
   {qty_field}
-  {_field(lang, 'email', 'event.email', type_='email', hint_key='event.email_hint', extra='autocomplete="email" maxlength="254" required')}
+  {media.get('bundles', '')}
+  {buyer_fields}
+  <p class="hint" id="buyer-privacy">{L(lang, 'buyer.privacy')}</p>
   {sum_block}
   {withdraw}
   <p class="error" id="buy-err" role="alert"></p>
@@ -394,7 +429,7 @@ def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, sea
   </div>
 </form>"""
     body = f"""
-<article class="event" id="event" data-event-id="{esc(ev['id'])}" data-quotes="{qdata}" data-test-mode="{1 if test_mode else 0}" data-visibility="{esc(ev['visibility'])}">
+<article class="event" id="event" data-event-id="{esc(ev['id'])}" data-quotes="{qdata}" data-test-mode="{1 if test_mode else 0}" data-visibility="{esc(ev['visibility'])}">{media.get('top', '')}
   <h1>{esc(ev['title'])} {badge}</h1>
   <dl class="facts">
     <div><dt>{L(lang, 'event.when')}</dt><dd>{esc(fmt_when(ev['starts_at'], lang))}</dd></div>
@@ -405,8 +440,11 @@ def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, sea
   {buy}
 </article>
 """
-    return layout(lang, ev["title"], body, scripts=("seatmap.js", "event.js") if seated else ("event.js",),
-                  noindex=ev["visibility"] == "private", page="event", styles=("seatmap.css",) if seated else ())
+    return layout(lang, ev["title"], body,
+                  scripts=("validate.js", *(("seatmap.js", "event.js") if seated else ("event.js",)),
+                           *media.get("scripts", ())),
+                  noindex=ev["visibility"] == "private", page="event", styles=("seatmap.css",) if seated else (),
+                  head=media.get("head", ""))
 
 
 # --------------------------------------------------------------------------- ticket page
@@ -417,8 +455,16 @@ def _seat_text(lang: str, seat: dict) -> str:
     return ext_seating.seat_text(lang, seat)
 
 
-def ticket_page(lang: str, order: dict, event: dict | None) -> str:
+def ticket_page(lang: str, order: dict, event: dict | None, extras: list | None = None) -> str:
+    """`extras` come from extensions (ext_wallet) as a list of dicts {'per_ticket': {ticket_id: html}, 'after': html,
+    'styles': (css names,)}; the html is built by the extension and escaped there."""
     ev = event or {}
+    per_ticket: dict = {}
+    after, extra_styles = "", ()
+    for ex in extras or ():
+        per_ticket.update(ex.get("per_ticket") or {})
+        after += ex.get("after") or ""
+        extra_styles += tuple(ex.get("styles") or ())
     title = ev.get("title", "")
     when = fmt_when(ev.get("starts_at", ""), lang) if ev.get("starts_at") else ""
     status = order["status"]
@@ -446,12 +492,13 @@ def ticket_page(lang: str, order: dict, event: dict | None) -> str:
                 f'<li class="card ticket">{stub_head}<h2>{L(lang, "ticket.one")} {i} {state}</h2>{seat}'
                 f'<div class="qr" data-token="{esc(t["token"])}" role="img" aria-label="{L(lang, "ticket.qr_label", n=i)}"></div>'
                 f'<p class="qr-fail muted" hidden>{L(lang, "ticket.noqr")}</p>'
-                f'<p class="muted">{L(lang, "ticket.code")}</p><code class="code">{esc(t["token"])}</code></li>')
+                f'<p class="muted">{L(lang, "ticket.code")}</p><code class="code">{esc(t["token"])}</code>'
+                f'{per_ticket.get(t["id"], "")}</li>')
         if not cards:
             inner = f'<section class="card"><h2>{L(lang, "ticket.other_h")}</h2></section>'
         else:
             inner = (f'<p>{L(lang, "ticket.show")}</p><ul class="tickets">{"".join(cards)}</ul>'
-                     f'<p class="muted">{L(lang, "ticket.save")}</p>')
+                     f'<p class="muted">{L(lang, "ticket.save")}</p>{after}')
     elif status == "pending":
         inner = (f'<section class="card note" role="status"><h2>{L(lang, "ticket.pending_h")}</h2>'
                  f'<p>{L(lang, "ticket.pending_p")}</p></section>')
@@ -465,7 +512,7 @@ def ticket_page(lang: str, order: dict, event: dict | None) -> str:
     seated = any(t.get("seat") for t in order.get("tickets", []))
     return layout(lang, tr(lang, "ticket.h"), body, scripts=("ticket.js",),
                   ext_scripts=(QR_LIB_URL,) if status == "paid" else (), noindex=True, page="ticket",
-                  styles=("seatmap.css",) if seated else ())
+                  styles=(("seatmap.css",) if seated else ()) + extra_styles)
 
 
 # --------------------------------------------------------------------------- dashboard + door code
@@ -491,7 +538,7 @@ def dashboard_page(lang: str) -> str:
 </div>
 <p class="error" id="board-err" role="alert"></p>
 """
-    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js",), noindex=True, page="dashboard")
+    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js"), noindex=True, page="dashboard")
 
 
 def doorcode_page(lang: str, event_id: str) -> str:
@@ -572,14 +619,14 @@ def render_email(lang: str, order: dict, event: dict | None, base_url: str) -> t
 # --------------------------------------------------------------------------- design-pass strings ("ui." prefix)
 # Registered here, at import time, so the server pages and the browser scripts (via /static/i18n.js) share them.
 _UI_RO = {
-    "ui.theme": "Temă întunecată",
+    "ui.theme": "Temă întunecată", "ui.nav_settings": "Setări",
     "ui.pill_trial": "Perioadă gratuită", "ui.pill_soldout": "Epuizat",
     "ui.progress": "Vândute {sold} din {cap}",
     **{f"ui.wd_{i}": d for i, d in enumerate(("Lun", "Mar", "Mie", "Joi", "Vin", "Sâm", "Dum"))},
     **{f"ui.mon_{i}": m for i, m in enumerate(("ian", "feb", "mar", "apr", "mai", "iun", "iul", "aug", "sep", "oct", "noi", "dec"), 1)},
 }
 _UI_EN = {
-    "ui.theme": "Dark theme",
+    "ui.theme": "Dark theme", "ui.nav_settings": "Settings",
     "ui.pill_trial": "Free period", "ui.pill_soldout": "Sold out",
     "ui.progress": "Sold {sold} of {cap}",
     **{f"ui.wd_{i}": d for i, d in enumerate(("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"))},

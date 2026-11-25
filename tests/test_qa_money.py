@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from qa_support import ApiCase, EngineCase, EngineError, SECRET, api, call  # noqa: E402
+from qa_support import BUYER, ApiCase, EngineCase, EngineError, SECRET, api, call  # noqa: E402
 from kronvenue import pricing  # noqa: E402
 
 
@@ -120,7 +120,7 @@ class NoProviderNoHold(ApiCase):
         ev = self.event(key, capacity=5)
         live = api.create_app(self.engine, env={"KRONVENUE_ENV": "production"}, outbox_dir=self.outbox)
         r = call(live, "POST", "/api/checkout", body={"event_id": ev["id"], "email": "b@example.ro", "qty": 4,
-                                                       "idempotency_key": "no-provider-1"})
+                                                       "idempotency_key": "no-provider-1", **BUYER})
         self.assertEqual(r.status, 503)
         self.assertEqual(self.engine.get_event(ev["id"])["sold"], 0)
 

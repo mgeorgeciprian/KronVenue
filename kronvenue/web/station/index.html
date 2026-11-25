@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://cdnjs.cloudflare.com; base-uri 'self'; form-action 'self'">
+<meta name="theme-color" content="#1e252b">
+<meta name="robots" content="noindex, nofollow">
+<title>KronVenue Station</title>
+<link rel="icon" href="/scan/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="station.css">
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Sari la conținut</a>
+
+<header class="bar" id="bar">
+  <strong class="brand">KronVenue</strong>
+  <span class="event-name" id="station-name"></span>
+  <button type="button" class="btn small" id="lang-btn" aria-label="Limba / Language">EN</button>
+  <button type="button" class="btn small" id="logout-btn" hidden data-i18n="logout">Ieși</button>
+</header>
+
+<main id="main">
+  <!-- Screen 1: login -->
+  <section id="screen-login" class="screen" aria-labelledby="login-title">
+    <h1 id="login-title" data-i18n="login_title">Autentificare post</h1>
+    <p class="muted" data-i18n="online_only">Funcționează doar cu internet: fiecare cod se verifică pe server.</p>
+    <form id="login-form" autocomplete="off" novalidate>
+      <label for="venue-id" data-i18n="venue_id">ID locație</label>
+      <input id="venue-id" name="venue_id" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      <label for="code" data-i18n="code">Cod post (6 cifre)</label>
+      <input id="code" name="code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required>
+      <button type="submit" class="btn primary big" id="login-btn" data-i18n="login">Intră</button>
+      <p class="error" id="login-error" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- Screen 2: redeem -->
+  <section id="screen-scan" class="screen" hidden aria-label="Station">
+    <div class="counter" aria-live="polite">
+      <span data-i18n="redeemed">Validate la acest post</span>
+      <strong id="counter">0</strong>
+    </div>
+    <p class="status" id="status" role="status" aria-live="polite"></p>
+
+    <div class="video-wrap">
+      <video id="video" playsinline muted></video>
+      <div class="reticle" aria-hidden="true"></div>
+      <p class="cam-msg" id="cam-msg" role="status"></p>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="btn big" id="torch-btn" hidden data-i18n="torch">Lanternă</button>
+      <button type="button" class="btn big" id="manual-btn" aria-expanded="false" aria-controls="manual-panel" data-i18n="manual">Cod manual</button>
+    </div>
+
+    <form id="manual-panel" hidden autocomplete="off" novalidate>
+      <label for="manual-code" data-i18n="manual_label">Cod (43 de caractere)</label>
+      <input id="manual-code" type="text" maxlength="60" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button type="submit" class="btn primary big" data-i18n="check">Validează</button>
+    </form>
+  </section>
+</main>
+
+<!-- Full-screen result: green accepted, amber already used, red everything else -->
+<div id="result" class="result" hidden role="alertdialog" aria-modal="true" aria-labelledby="result-title" tabindex="-1">
+  <div class="result-icon" id="result-icon" aria-hidden="true"></div>
+  <h2 id="result-title"></h2>
+  <p id="result-sub"></p>
+  <p id="result-more" class="result-more"></p>
+  <p class="result-hint" data-i18n="tap_continue">Atinge pentru a continua</p>
+</div>
+
+<script src="station.js"></script>
+</body>
+</html>

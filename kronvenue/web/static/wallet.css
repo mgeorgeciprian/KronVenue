@@ -1,0 +1,11 @@
+/* "Add to Wallet" and calendar actions on the ticket page (kronvenue/ext_wallet.py). Tokens from app.css only.
+   The wallet buttons sit inside the dark slate ticket stub, the calendar button below the ticket list. */
+.wallet-actions { display: flex; flex-wrap: wrap; gap: var(--s2); margin-top: var(--s4); }
+.wallet-actions .btn { flex: 1 1 auto; }
+.wallet-note {
+  margin: var(--s2) 0 0; max-width: none; color: var(--ink-muted);
+  font-size: var(--fs-xs); font-weight: 700; letter-spacing: .08em; line-height: 1.3;
+}
+.wallet-more { margin-top: var(--s4); }
+.wallet-more > p { margin: 0 0 var(--s2); }
+@media print { .wallet-actions, .wallet-note, .wallet-more { display: none; } }

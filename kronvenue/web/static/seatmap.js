@@ -119,9 +119,13 @@
       viewBox: [minX * U, minY * U, w * U, hgt * U].join(' ') });
     svg.dataset.w = w; svg.dataset.h = hgt;
     var stageW = Math.max(6, Math.min(w * 0.5, 24));
+    /* the venue's own text (hall designer, `front_label`) replaces STAGE / SCREEN; it goes in as a text node, never as markup */
+    var stageText = data.layout.front_label || t(data.layout.front === 'screen' ? 'seat.front_screen' : 'seat.front_stage');
+    var stageAttrs = { x: 0, y: stageY * U + 7 };
+    if (stageText.length > 12) { stageAttrs.textLength = String(Math.round(stageW * U - 14)); stageAttrs.lengthAdjust = 'spacingAndGlyphs'; }
     svg.appendChild(el('g', { 'class': 'sp-stage', 'aria-hidden': 'true' }, [
       el('rect', { x: -stageW * U / 2, y: stageY * U, width: stageW * U, height: 13, rx: 4 }),
-      el('text', { x: 0, y: stageY * U + 7 }, t(data.layout.front === 'screen' ? 'seat.front_screen' : 'seat.front_stage'))
+      el('text', stageAttrs, stageText)
     ]));
     var layer = el('g', { 'class': 'sp-seats' });
     data.seats.forEach(function (s) {

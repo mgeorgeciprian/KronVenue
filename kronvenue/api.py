@@ -12,6 +12,7 @@ Environment (secrets only from here, never hard-coded):
   KRONVENUE_ENV          'test' enables /api/test-payments and the fake payment provider
   KRONVENUE_BASE_URL     absolute site URL used in emails (default http://127.0.0.1:8000)
   KRONVENUE_OUTBOX       folder for saved emails (default ./kronvenue-outbox); nothing is ever sent
+  KRONVENUE_MEDIA_DIR    folder for event images (default ./kronvenue-media), see ext_posters.py
   KRONVENUE_TRUST_PROXY  '1' to take the client IP from the last X-Forwarded-For entry
   KRONVENUE_FAKE_WEBHOOK_SECRET  HMAC secret of the fake provider's webhooks
 
@@ -33,8 +34,8 @@ from email.utils import formatdate
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from . import i18n, pages, payments, pricing
-from .engine import EMAIL_RE, Engine, EngineError
+from . import buyer, i18n, pages, payments, pricing, validation
+from .engine import EMAIL_RE, Engine, EngineError  # noqa: F401  (EMAIL_RE: kept importable from here)
 
 log = logging.getLogger("kronvenue")
 
@@ -66,7 +67,8 @@ MIME = {
     ".woff2": "font/woff2",
 }
 
-STATUS_TEXT = {200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 304: "Not Modified",
+STATUS_TEXT = {200: "OK", 201: "Created", 204: "No Content", 301: "Moved Permanently", 302: "Found", 304: "Not Modified",
+               501: "Not Implemented",
                400: "Bad Request", 401: "Unauthorized", 403: "Forbidden", 404: "Not Found",
                405: "Method Not Allowed", 409: "Conflict", 410: "Gone", 413: "Payload Too Large",
                415: "Unsupported Media Type", 429: "Too Many Requests", 500: "Internal Server Error",
@@ -200,7 +202,8 @@ class Request:
                 return xff.split(",")[-1].strip()[:64] or "unknown"
         return str(self.environ.get("REMOTE_ADDR") or "unknown")
 
-    def body(self) -> bytes:
+    def body(self, limit: int | None = None) -> bytes:
+        """The request body. `limit` raises the size cap for one route (e.g. 2 MiB for image uploads); the default stays MAX_BODY."""
         if self._body is None:
             try:
                 n = int(self.environ.get("CONTENT_LENGTH") or 0)
@@ -208,7 +211,7 @@ class Request:
                 raise ApiError(400, "bad_input", "api.bad_input") from None
             if n < 0:
                 raise ApiError(400, "bad_input", "api.bad_input")
-            if n > MAX_BODY:
+            if n > (MAX_BODY if limit is None else limit):
                 raise ApiError(413, "too_large", "api.too_large")
             self._body = self.environ["wsgi.input"].read(n) if n else b""
         return self._body
@@ -264,6 +267,9 @@ class App:
         self._order_lang: dict[str, str] = {}
         self._lock = threading.Lock()
         self._last_sweep: float | None = None
+        self.ticket_hooks: list = []  # extensions add callables (lang, order, event) -> dict for the ticket page (ext_wallet)
+        self.event_media_hooks: list = []  # callables (req, event view) -> {'top','head','scripts'} for the event page (ext_posters)
+        self.card_hooks: list = []  # callables (list of event views) that decorate the cards on the home page (ext_posters)
         self.routes = self._routes()
         self._load_extensions()
 
@@ -271,7 +277,8 @@ class App:
     # Each extension is a module `kronvenue.<name>` that defines `routes(app) -> [(method, regex, handler)]`.
     # Handlers have the same signature as the built-in ones: handler(req, *regex_groups) -> Response.
     # Extensions own their own tables (created lazily by the module) and call only documented Engine methods.
-    EXTENSIONS = ("ext_seating", "ext_pos", "ext_sites", "ext_apidocs")
+    EXTENSIONS = ("ext_seating", "ext_buyer", "ext_pos", "ext_sites", "ext_posters", "ext_apidocs", "ext_wallet", "ext_hall",
+                  "ext_bundles", "ext_stations")
 
     def _load_extensions(self) -> None:
         import importlib
@@ -354,7 +361,7 @@ class App:
 
     def __call__(self, environ, start_response):
         req = Request(environ, self)
-        if not req.path.startswith(("/static/", "/scan")):
+        if not req.path.startswith(("/static/", "/scan", "/media/")):
             self.sweep()
         try:
             resp = self.dispatch(req)
@@ -373,6 +380,8 @@ class App:
 
     # ------------------------------------------------------------------ responses
     def from_engine(self, e: EngineError, *, hide_forbidden: bool = False) -> ApiError:
+        if getattr(e, "validation", None) is not None:  # a value kronvenue.validation refused: specific code and field
+            return ValidationApiError(e.validation)
         if e.code == "forbidden" and "too many" in e.message:
             return ApiError(429, "rate_limited", "api.rate_limited", headers=[("Retry-After", "60")])
         if hide_forbidden and e.code == "forbidden":
@@ -382,14 +391,17 @@ class App:
     def error_response(self, req: Request, err: ApiError) -> Response:
         lang = req.lang
         if req.path.startswith("/api/"):
-            return json_response({"error": err.code, "message": err.text(lang)}, err.status, err.headers)
+            body = {"error": err.code, "message": err.text(lang)}
+            body.update(getattr(err, "extra", None) or {})  # validation errors add `field` (and `suggestion`)
+            return json_response(body, err.status, err.headers)
         status = err.status if err.status in (404, 405, 429, 500) else (404 if err.status in (400, 403, 410) else err.status)
         resp = html_response(pages.error_page(lang, status, None if status in (404, 405, 500) else err.text(lang)), status,
                              err.headers)
         return resp
 
     def finalize(self, req: Request, resp: Response) -> None:
-        resp.set("Content-Security-Policy", CSP)
+        if not resp.has("Content-Security-Policy"):  # a handler may set a stricter one (images: default-src 'none'; sandbox)
+            resp.set("Content-Security-Policy", CSP)
         resp.set("X-Content-Type-Options", "nosniff")
         resp.set("Referrer-Policy", "no-referrer")
         resp.set("X-Frame-Options", "DENY")
@@ -433,6 +445,7 @@ class App:
                "price_bani": ev["price_bani"], "currency": ev.get("currency", "RON"), "capacity": ev["capacity"],
                "remaining": ev["remaining"], "visibility": ev["visibility"], "status": ev["status"],
                "venue": self._venue_public(ev["venue_id"], vcache if vcache is not None else {})}
+        out["require_phone"] = bool(ev.get("require_phone", True))  # does checkout ask the buyer for a phone number?
         if quotes:
             out["quotes"] = []
             for q in range(1, 11):
@@ -560,14 +573,34 @@ class App:
 
     @staticmethod
     def need_email(value) -> str:
-        if not isinstance(value, str) or len(value) > 254 or not EMAIL_RE.match(value.strip()):
-            raise ApiError(400, "bad_input", "api.v_email")
-        return value.strip()
+        """The owner's email (venue sign-up): the same strict check as the buyer's, the older bad_input answer."""
+        try:
+            return validation.email(value)
+        except validation.ValidationError:
+            raise ApiError(400, "bad_input", "api.v_email") from None
+
+    def buyer_details(self, b: dict) -> dict:
+        """{'name', 'email', 'phone'} of a checkout body, checked in form order (see kronvenue.buyer). Used by every
+        checkout handler (also the seat one). Raises ValidationApiError: 400, a specific `error` code and the `field`."""
+        try:
+            return buyer.check_checkout(b, block_disposable=self.env.get("KRONVENUE_BLOCK_DISPOSABLE_EMAIL") == "1")
+        except validation.ValidationError as e:
+            raise ValidationApiError(e) from None
+
+    @staticmethod
+    def need_phone(details: dict, ev: dict) -> None:
+        """A venue can turn the phone question off per event (`require_phone`); by default checkout needs one."""
+        try:
+            buyer.need_phone(details, ev)
+        except validation.ValidationError as e:
+            raise ValidationApiError(e) from None
 
     # ------------------------------------------------------------------ pages
     def page_home(self, req):
         vcache: dict = {}
         events = [self.event_view(e, vcache=vcache) for e in self.engine.list_public_events()]
+        for hook in self.card_hooks:  # e.g. ext_posters: the poster of each card (only the 12 cards the page shows)
+            hook(events[:12])
         return self.page(req, pages.landing(req.lang, events))
 
     def page_start(self, req):
@@ -603,13 +636,36 @@ class App:
             reason = "sold_out"
         elif datetime.fromisoformat(ev["starts_at"]) <= self.now():
             reason = "ended"
-        return self.page(req, pages.event_page(req.lang, view, on_sale_reason=reason, test_mode=self.test_mode()),
+        return self.page(req, pages.event_page(req.lang, view, on_sale_reason=reason, test_mode=self.test_mode(),
+                                               media=self.event_media(req, view)),
                          private=ev["visibility"] == "private")
+
+    def event_media(self, req, view: dict) -> dict | None:
+        """Extra parts of an event page from the extensions (ext_posters): {'top': html, 'head': html, 'scripts': names}."""
+        merged: dict = {}
+        for hook in self.event_media_hooks:
+            try:
+                part = hook(req, view) or {}
+            except Exception as e:  # a broken extension must never take the event page down
+                log.error("event page hook failed: %s", type(e).__name__)
+                continue
+            for k in ("top", "head", "bundles"):
+                if part.get(k):
+                    merged[k] = merged.get(k, "") + part[k]
+            if part.get("scripts"):
+                merged["scripts"] = (*merged.get("scripts", ()), *part["scripts"])
+        return merged or None
 
     def page_ticket(self, req, order_id):
         order = self.engine.get_order(order_id)
         event = self.event_for_order(order["event_id"])
-        return self.page(req, pages.ticket_page(req.lang, order, event), private=True)
+        extras = []
+        for hook in self.ticket_hooks:  # e.g. ext_wallet: buttons under each ticket
+            try:
+                extras.append(hook(req.lang, order, event))
+            except Exception as e:  # a broken extension must never take the ticket page down
+                log.error("ticket page hook failed: %s", type(e).__name__)
+        return self.page(req, pages.ticket_page(req.lang, order, event, extras=extras), private=True)
 
     def healthz(self, req):
         return json_response({"ok": True})
@@ -697,8 +753,12 @@ class App:
         vid = self.venue_id(req)
         b = req.json()
         vis = b.get("visibility", "public")
+        ask_phone = b.get("require_phone", True)
+        if not isinstance(ask_phone, bool):
+            raise ValidationApiError(validation.ValidationError("bad_input", field="require_phone"),
+                                     key="buyer.err_require_phone")
         ev = self.engine.create_event(vid, b.get("title"), b.get("starts_at"), b.get("capacity"),
-                                      b.get("price_bani"), vis)
+                                      b.get("price_bani"), vis, require_phone=ask_phone)
         out = self.event_view(ev, owner=True)
         token = ev.get("invite_token")
         if token:  # shown here once; only its hash is stored
@@ -736,7 +796,7 @@ class App:
         self.rl["checkout"].add(req.ip)
         b = req.json()
         event_id = self.need_id(b.get("event_id"))
-        email = self.need_email(b.get("email"))
+        who = self.buyer_details(b)  # name, email, phone: the server is the authority, whatever the browser checked
         qty = b.get("qty")
         if isinstance(qty, bool) or not isinstance(qty, int) or not 1 <= qty <= 10:
             raise ApiError(400, "bad_input", "api.v_qty")
@@ -749,9 +809,11 @@ class App:
         self.rl["invite_fail"].check(req.ip)
         try:
             ev = self.engine.get_event(event_id, invite)  # also validates the invite token
+            self.need_phone(who, ev)
             if ev["price_bani"] > 0 and self.provider is None:
                 raise ApiError(503, "payments_unavailable", "api.no_payments")  # before holding any stock
-            order = self.engine.reserve(event_id, email, qty, idem, invite_token=invite)
+            order = self.engine.reserve(event_id, who["email"], qty, idem, invite_token=invite,
+                                        buyer_name=who["name"], buyer_phone=who["phone"])
         except EngineError as e:
             if e.code == "forbidden" and "too many" not in e.message:
                 self.rl["invite_fail"].add(req.ip)
@@ -846,6 +908,18 @@ class App:
         if not isinstance(device, str) or len(device) > 128:
             raise ApiError(400, "bad_input", "api.v_text", field="device_id", n=128)
         return json_response({"results": self.engine.sync_scans(eid, device, scans, max_future_skew=SCAN_FUTURE_SKEW)})
+
+
+class ValidationApiError(ApiError):
+    """400 for a value kronvenue.validation refused. `error` is the specific stable code (email_invalid, phone_too_short,
+    date_in_past ...), `message` is in the request's language, `field` names the input to mark, and `suggestion` (an
+    email with a likely typo) is a fix the buyer may accept. Nothing is ever corrected on the server."""
+
+    def __init__(self, e: validation.ValidationError, key: str | None = None):
+        super().__init__(400, e.code, key or buyer.message_key(e.code))
+        self.extra = {"field": e.field}
+        if e.suggestion:
+            self.extra["suggestion"] = e.suggestion
 
 
 class _EngineApiError(ApiError):

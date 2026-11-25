@@ -21,6 +21,40 @@ def event_key(master: bytes, event_id: str, version: int) -> bytes:
     return hmac.new(master, msg, hashlib.sha256).digest()
 
 
+def voucher_key(master: bytes, event_id: str, version: int) -> bytes:
+    """Key of the voucher QR codes (free drink, merch pickup) of one event. Derived from the master secret with its own
+    'voucher' tag, so it never equals `event_key`: a ticket token does not verify as a voucher and the other way round."""
+    msg = f"kronvenue/voucher/{event_id}/{version}".encode()
+    return hmac.new(master, msg, hashlib.sha256).digest()
+
+
+def sign_voucher(key: bytes, voucher_id: uuid.UUID) -> str:
+    """Same 43-character shape as a ticket token; the MAC also covers a 'voucher' tag (defence in depth)."""
+    mac = hmac.new(key, b"voucher\x00" + voucher_id.bytes, hashlib.sha256).digest()[:MAC_LEN]
+    return base64.urlsafe_b64encode(voucher_id.bytes + mac).rstrip(b"=").decode()
+
+
+def split_id(token: str) -> uuid.UUID | None:
+    """The id inside a token WITHOUT checking its signature (used to find which event's key to verify with)."""
+    try:
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+    except (binascii.Error, ValueError):
+        return None
+    if len(raw) != 16 + MAC_LEN or len(token) != 43:
+        return None
+    return uuid.UUID(bytes=raw[:16])
+
+
+def verify_voucher(key: bytes, token: str) -> uuid.UUID | None:
+    """The voucher id if the token is genuine for this voucher key, else None. Never raises."""
+    vid = split_id(token) if isinstance(token, str) else None
+    if vid is None:
+        return None
+    raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+    expected = hmac.new(key, b"voucher\x00" + vid.bytes, hashlib.sha256).digest()[:MAC_LEN]
+    return vid if hmac.compare_digest(raw[16:], expected) else None
+
+
 def sign(key: bytes, ticket_id: uuid.UUID) -> str:
     mac = hmac.new(key, ticket_id.bytes, hashlib.sha256).digest()[:MAC_LEN]
     return base64.urlsafe_b64encode(ticket_id.bytes + mac).rstrip(b"=").decode()

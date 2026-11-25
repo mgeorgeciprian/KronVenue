@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS events (
   status         TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','cancelled')),
   key_version    INTEGER NOT NULL DEFAULT 1,
   published_at   TEXT,
+  require_phone  INTEGER NOT NULL DEFAULT 1 CHECK (require_phone IN (0, 1)),
   CHECK (sold >= 0 AND sold <= capacity),
   CHECK (visibility = 'public' OR invite_hash IS NOT NULL)
 );
@@ -75,6 +76,8 @@ CREATE TABLE IF NOT EXISTS orders (
   hold_expires_at TEXT NOT NULL,
   created_at      TEXT NOT NULL,
   paid_at         TEXT,
+  buyer_name      TEXT,
+  buyer_phone     TEXT,
   UNIQUE (event_id, idempotency_key),
   CHECK (total_bani = subtotal_bani + buyer_fee_bani)
 );
@@ -171,5 +174,26 @@ def connect(path: str) -> sqlite3.Connection:
     return conn
 
 
+# Columns added after the first release. A database file made before them gets them here ("add column if missing"),
+# so an existing SQLite file keeps working with no manual step. Mirrored for PostgreSQL in migrations/004_buyer.sql.
+ADDED_COLUMNS = (
+    ("orders", "buyer_name", "TEXT"),                  # personal data: shown to the venue only
+    ("orders", "buyer_phone", "TEXT"),                 # E.164, personal data
+    ("events", "require_phone", "INTEGER NOT NULL DEFAULT 1 CHECK (require_phone IN (0, 1))"),
+)
+
+
+def upgrade(conn: sqlite3.Connection) -> None:
+    for table, column, decl in ADDED_COLUMNS:
+        if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        except sqlite3.OperationalError as e:   # another process added it between the check and the ALTER
+            if "duplicate column" not in str(e).lower():
+                raise
+
+
 def create_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
+    upgrade(conn)
