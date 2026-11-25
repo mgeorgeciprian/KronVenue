@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="{{lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#1e252b">
+<title>{{pos.title}} - KronVenue</title>
+<link rel="icon" href="/scan/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/pos/pos.css">
+</head>
+<body data-page="pos">
+<a class="skip" href="#main">{{pos.skip}}</a>
+
+<header class="bar">
+  <strong class="brand">{{pos.brand}}</strong>
+  <span class="who" id="who"></span>
+  <a id="lang-toggle" class="btn small" href="?lang={{other}}" data-lang="{{other}}" hreflang="{{other}}" lang="{{other}}" aria-label="{{lang.switch_label}}">{{lang.switch}}</a>
+  <button type="button" class="btn small" id="btn-shift" hidden>{{pos.btn_shift}}</button>
+  <button type="button" class="btn small" id="btn-logout" hidden>{{pos.btn_logout}}</button>
+</header>
+
+<main id="main" tabindex="-1">
+
+  <section id="screen-login" class="screen narrow" aria-labelledby="login-h">
+    <h1 id="login-h">{{pos.login_h}}</h1>
+    <p class="muted">{{pos.login_p}}</p>
+    <form id="login-form" autocomplete="off" novalidate>
+      <details id="venue-box">
+        <summary>{{pos.f_venue}}</summary>
+        <label for="venue-id">{{pos.f_venue}}</label>
+        <input id="venue-id" name="venue_id" type="text" maxlength="64" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="venue-hint">
+        <p class="hint" id="venue-hint">{{pos.f_venue_hint}}</p>
+      </details>
+      <label for="device-code">{{pos.f_code}}</label>
+      <input id="device-code" name="device_code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required>
+      <p class="error" id="login-error" role="alert"></p>
+      <button type="submit" class="btn primary big">{{pos.btn_login}}</button>
+    </form>
+  </section>
+
+  <section id="screen-sale" class="screen sale" hidden>
+    <div class="catalog">
+      <div class="tabs" role="tablist" aria-label="{{pos.tabs_aria}}">
+        <button type="button" role="tab" class="tab" id="tab-ticket" data-tab="ticket" aria-selected="true">{{pos.cat_ticket}}</button>
+        <button type="button" role="tab" class="tab" id="tab-merch" data-tab="merch" aria-selected="false">{{pos.cat_merch}}</button>
+        <button type="button" role="tab" class="tab" id="tab-concession" data-tab="concession" aria-selected="false">{{pos.cat_concession}}</button>
+      </div>
+      <div id="grid" class="grid" role="tabpanel"></div>
+    </div>
+    <aside class="cart" aria-labelledby="cart-h">
+      <h2 id="cart-h">{{pos.cart_h}}</h2>
+      <ul id="cart-lines" class="cart-lines"></ul>
+      <p id="cart-empty" class="muted">{{pos.cart_empty}}</p>
+      <div class="paybar">
+        <div class="cart-total" aria-live="polite"><span>{{pos.total}}</span><strong id="cart-total"></strong></div>
+        <p class="error" id="sale-error" role="alert"></p>
+        <div class="row">
+          <button type="button" id="btn-clear" class="btn">{{pos.btn_clear}}</button>
+          <button type="button" id="btn-charge" class="btn primary big" disabled>{{pos.btn_charge}}</button>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <section id="screen-pay" class="screen narrow" aria-labelledby="pay-h" hidden>
+    <h1 id="pay-h">{{pos.pay_h}}</h1>
+    <p class="muted">{{pos.pay_due}}</p>
+    <p class="big-total" id="pay-total" aria-live="polite"></p>
+    <p>{{pos.pay_choose}}</p>
+    <div class="methods">
+      <button type="button" class="btn big method" id="pay-card" data-method="card">{{pos.pay_card}}</button>
+      <button type="button" class="btn big method" id="pay-cash" data-method="cash">{{pos.pay_cash}}</button>
+    </div>
+    <p class="muted" id="pay-note"></p>
+    <p class="muted" id="pay-status" role="status"></p>
+    <p class="error" id="pay-error" role="alert"></p>
+    <button type="button" id="pay-back" class="btn">{{pos.btn_back_cart}}</button>
+  </section>
+
+  <section id="screen-receipt" class="screen narrow" aria-labelledby="receipt-h" hidden>
+    <article id="receipt" class="receipt">
+      <h1 id="receipt-h" tabindex="-1">{{pos.receipt_h}}</h1>
+      <p class="fiscal-label">{{pos.receipt_label}}</p>
+      <p class="refunded-badge" id="receipt-refunded" hidden>{{pos.receipt_refunded}}</p>
+      <dl id="receipt-meta" class="meta"></dl>
+      <ul id="receipt-lines" class="receipt-lines"></ul>
+      <div class="receipt-total"><span>{{pos.receipt_total}}</span><strong id="receipt-total"></strong></div>
+      <div id="receipt-vat" class="receipt-vat" hidden>
+        <span>{{pos.receipt_vat}}</span>
+        <ul id="receipt-vat-list"></ul>
+      </div>
+      <section id="receipt-tickets" hidden>
+        <h2>{{pos.receipt_tickets_h}}</h2>
+        <ul id="ticket-list" class="tickets"></ul>
+      </section>
+      <p class="fiscal-note">{{pos.receipt_note}}</p>
+    </article>
+    <div class="row no-print">
+      <button type="button" id="btn-print" class="btn">{{pos.btn_print}}</button>
+      <button type="button" id="btn-new-sale" class="btn primary big">{{pos.btn_new_sale}}</button>
+    </div>
+  </section>
+
+  <section id="screen-shift" class="screen narrow" aria-labelledby="shift-h" hidden>
+    <h1 id="shift-h">{{pos.shift_h}}</h1>
+    <p class="muted">{{pos.shift_p}}</p>
+    <div id="shift-stats" class="stats"></div>
+    <h2>{{pos.shift_by_method}}</h2>
+    <ul id="shift-methods" class="plainlist"></ul>
+    <h2>{{pos.shift_by_cat}}</h2>
+    <ul id="shift-cats" class="plainlist"></ul>
+    <h2>{{pos.shift_recent}}</h2>
+    <ul id="shift-recent" class="plainlist"></ul>
+    <p id="shift-none" class="muted" hidden>{{pos.shift_none}}</p>
+    <p class="error" id="shift-error" role="alert"></p>
+    <button type="button" id="shift-back" class="btn">{{pos.btn_back}}</button>
+  </section>
+
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+<script src="/static/i18n.js" defer></script>
+<script src="/static/common.js" defer></script>
+<script src="/pos/pos.js" defer></script>
+</body>
+</html>

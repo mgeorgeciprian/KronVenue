@@ -1,0 +1,979 @@
+﻿"""KronVenue engine: the business rules behind ARCHITECTURE.md 'Engine contract'.
+
+Standard library only. Money comes from kronvenue.pricing, tickets from kronvenue.tokens.
+Each thread gets its own SQLite connection; every write runs in BEGIN IMMEDIATE.
+"""
+from __future__ import annotations
+
+import base64
+import contextlib
+import hashlib
+import hmac
+import json
+import math
+import re
+import secrets
+import sqlite3
+import threading
+import time
+import uuid
+from datetime import datetime, timedelta, timezone
+
+from . import db, pricing, tokens
+
+HOLD_SECONDS = 600
+SESSION_SECONDS = 16 * 3600
+MAX_FAILURES = 5
+FAILURE_WINDOW_SECONDS = 600
+MAX_QTY = 10
+
+# Reserved seating (optional per event, see "reserved seating" below)
+SEAT_TYPES = ("standard", "vip", "wheelchair")
+MAX_SEATS = 2000
+_SEAT_ID_RE = re.compile(r"^[A-Z]{1,2}[0-9]{1,3}$")
+
+# No whitespace, control characters or the characters that add recipients or comments to a mail header
+# (, ; : < > ( ) [ ] \ ") in an address: the confirmation email must go to exactly one mailbox.
+_ADDR_NOT = '\\s\\x00-\\x1f\\x7f@,;:<>()\\[\\]\\\\"'
+_EMAIL_RE = re.compile(f"^[^{_ADDR_NOT}]{{1,64}}@[^{_ADDR_NOT}]{{1,255}}\\.[^{_ADDR_NOT}]{{2,}}$")
+EMAIL_RE = _EMAIL_RE  # shared with the HTTP layer
+
+
+class EngineError(Exception):
+    def __init__(self, code: str, message: str = ""):
+        super().__init__(f"{code}: {message}" if message else code)
+        self.code = code
+        self.message = message or code
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _same(a: str | None, b: str | None) -> bool:
+    if a is None or b is None:
+        return False
+    return hmac.compare_digest(a.encode(), b.encode())
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _parse_iso(value, field: str = "timestamp") -> datetime:
+    if not isinstance(value, str) or not value or len(value) > 64:
+        raise EngineError("bad_input", f"{field} must be an ISO-8601 string")
+    try:
+        dt = datetime.fromisoformat(value)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError):  # OverflowError: e.g. 0001-01-01T00:00+05:00 or 9999-12-31T23:59-05:00
+        raise EngineError("bad_input", f"{field} is not a valid ISO-8601 time") from None
+
+
+def _text(value, field: str, max_len: int = 200) -> str:
+    if not isinstance(value, str) or not value.strip() or len(value) > max_len:
+        raise EngineError("bad_input", f"{field} is required (max {max_len} characters)")
+    return value.strip()
+
+
+def _int(value, field: str, lo: int, hi: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise EngineError("bad_input", f"{field} must be an integer between {lo} and {hi}")
+    return value
+
+
+class _RateLimiter:
+    """In-memory failure counter: MAX_FAILURES failures per window per key."""
+
+    def __init__(self, clock):
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._fails: dict[tuple, list[float]] = {}
+
+    def _recent(self, key) -> list[float]:
+        cutoff = self._clock() - FAILURE_WINDOW_SECONDS
+        recent = [t for t in self._fails.get(key, []) if t > cutoff]
+        if recent:
+            self._fails[key] = recent
+        else:
+            self._fails.pop(key, None)
+        return recent
+
+    def check(self, key) -> None:
+        with self._lock:
+            if len(self._recent(key)) >= MAX_FAILURES:
+                raise EngineError("forbidden", "too many failed attempts, try again later")
+
+    def fail(self, key) -> None:
+        with self._lock:
+            self._recent(key)
+            self._fails.setdefault(key, []).append(self._clock())
+
+    def clear(self, key) -> None:
+        with self._lock:
+            self._fails.pop(key, None)
+
+
+class Engine:
+    def __init__(self, db_path: str, master_secret: bytes, clock=time.time):
+        if not isinstance(master_secret, (bytes, bytearray)) or len(master_secret) < 8:
+            raise ValueError("master_secret must be bytes (at least 8)")
+        self.db_path = db_path
+        self._master = bytes(master_secret)
+        self.clock = clock
+        self._local = threading.local()
+        self._limiter = _RateLimiter(clock)
+        db.create_schema(self._conn())
+
+    # ------------------------------------------------------------------ plumbing
+    def _conn(self) -> sqlite3.Connection:
+        conn = getattr(self._local, "conn", None)
+        if conn is None:
+            conn = db.connect(self.db_path)
+            self._local.conn = conn
+        return conn
+
+    def close(self) -> None:
+        conn = getattr(self._local, "conn", None)
+        if conn is not None:
+            conn.close()
+            self._local.conn = None
+
+    @contextlib.contextmanager
+    def _tx(self):
+        conn = self._conn()
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield conn
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+        else:
+            conn.execute("COMMIT")
+
+    def _now(self) -> datetime:
+        return datetime.fromtimestamp(self.clock(), tz=timezone.utc)
+
+    def _month_bounds(self, now: datetime) -> tuple[str, str]:
+        start = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        nxt = start.replace(year=start.year + 1, month=1) if start.month == 12 else start.replace(month=start.month + 1)
+        return _iso(start), _iso(nxt)
+
+    # ------------------------------------------------------------------ row helpers
+    def _venue_row(self, conn, venue_id) -> sqlite3.Row:
+        row = conn.execute("SELECT * FROM venues WHERE id = ?", (str(venue_id),)).fetchone()
+        if row is None:
+            raise EngineError("not_found", "venue not found")
+        return row
+
+    @staticmethod
+    def _venue_dict(row) -> dict:
+        d = dict(row)
+        d.pop("api_key_hash", None)
+        d["venue_id"] = d["id"]
+        return d
+
+    def _event_row(self, conn, event_id) -> sqlite3.Row:
+        row = conn.execute("SELECT * FROM events WHERE id = ?", (str(event_id),)).fetchone()
+        if row is None:
+            raise EngineError("not_found", "event not found")
+        return row
+
+    @staticmethod
+    def _event_dict(row) -> dict:
+        d = dict(row)
+        for secret in ("invite_hash", "access_hash"):
+            d.pop(secret, None)
+        d["event_id"] = d["id"]
+        d["remaining"] = d["capacity"] - d["sold"]
+        return d
+
+    def _ticket_dicts(self, conn, order_id: str) -> list[dict]:
+        rows = conn.execute(
+            "SELECT t.*, e.key_version FROM tickets t JOIN events e ON e.id = t.event_id "
+            "WHERE t.order_id = ? ORDER BY t.rowid", (order_id,)).fetchall()
+        seats = {s["ticket_id"]: s for s in self._order_seats(conn, order_id) if s["ticket_id"]}
+        out = []
+        for r in rows:
+            key = tokens.event_key(self._master, r["event_id"], r["key_version"])
+            t = {"id": r["id"], "ticket_id": r["id"], "order_id": r["order_id"],
+                 "event_id": r["event_id"], "used_at": r["used_at"], "void": bool(r["void"]),
+                 "token": tokens.sign(key, uuid.UUID(r["id"]))}
+            if r["id"] in seats:  # reserved seating only: the ticket is bound to one seat
+                t["seat"] = {k: v for k, v in seats[r["id"]].items() if k != "ticket_id"}
+            out.append(t)
+        return out
+
+    def _order_dict(self, conn, row) -> dict:
+        d = dict(row)
+        d["order_id"] = d["id"]
+        if d["status"] == "paid":
+            d["tickets"] = self._ticket_dicts(conn, d["id"])
+        seats = self._order_seats(conn, d["id"])
+        if seats:  # reserved seating only; general-admission orders look exactly as before
+            d["seats"] = [{k: v for k, v in s.items() if k != "ticket_id"} for s in seats]
+        return d
+
+    def _issue_tickets(self, conn, order_id: str, event_id: str, qty: int) -> None:
+        claims = conn.execute("SELECT seat_id FROM seat_claims WHERE order_id = ? AND status IN ('held', 'sold') "
+                              "ORDER BY seq", (order_id,)).fetchall()
+        if claims:  # reserved seating: one ticket per seat, bound to it
+            for k in claims:
+                tid = str(uuid.uuid4())
+                conn.execute("INSERT INTO tickets (id, order_id, event_id) VALUES (?, ?, ?)", (tid, order_id, event_id))
+                conn.execute("UPDATE seat_claims SET ticket_id = ?, status = 'sold' WHERE order_id = ? AND seat_id = ?",
+                             (tid, order_id, k["seat_id"]))
+            return
+        for _ in range(qty):
+            conn.execute("INSERT INTO tickets (id, order_id, event_id) VALUES (?, ?, ?)",
+                         (str(uuid.uuid4()), order_id, event_id))
+
+    # ------------------------------------------------------------------ venue / onboarding
+    def create_venue(self, owner_email: str) -> dict:
+        if not isinstance(owner_email, str) or not _EMAIL_RE.match(owner_email.strip()) or len(owner_email) > 320:
+            raise EngineError("bad_input", "a valid owner email is required")
+        email = owner_email.strip().lower()
+        venue_id = str(uuid.uuid4())
+        api_key = "kv_" + secrets.token_urlsafe(32)
+        try:
+            with self._tx() as c:
+                c.execute("INSERT INTO venues (id, owner_email, api_key_hash, created_at) VALUES (?, ?, ?, ?)",
+                          (venue_id, email, _sha256(api_key), _iso(self._now())))
+        except sqlite3.IntegrityError:
+            raise EngineError("bad_input", "this email is already registered") from None
+        return {"venue_id": venue_id, "api_key": api_key}
+
+    def authenticate_venue(self, api_key: str) -> str | None:
+        if not isinstance(api_key, str) or not api_key or len(api_key) > 256:
+            return None
+        h = _sha256(api_key)
+        row = self._conn().execute("SELECT id, api_key_hash FROM venues WHERE api_key_hash = ?", (h,)).fetchone()
+        if row is not None and _same(row["api_key_hash"], h):
+            return row["id"]
+        return None
+
+    @staticmethod
+    def _recompute_onboarding(c, venue_id: str) -> None:
+        v = c.execute("SELECT * FROM venues WHERE id = ?", (venue_id,)).fetchone()
+        profile = all(v[k] is not None for k in ("name", "address", "city", "capacity", "company_tax_id"))
+        payout = v["payout_account"] is not None and v["payout_verified_at"] is not None
+        state = ("active" if profile and payout else "profile_done" if profile
+                 else "payout_linked" if payout else "draft")
+        c.execute("UPDATE venues SET onboarding = ? WHERE id = ?", (state, venue_id))
+
+    def save_profile(self, venue_id, name, address, city, capacity, company_tax_id) -> dict:
+        name = _text(name, "name")
+        address = _text(address, "address", 300)
+        city = _text(city, "city", 100)
+        capacity = _int(capacity, "capacity", 1, 5000)
+        # One free trial per company: "RO-123 456", "ro123456" and "123456" are the same company.
+        tax = re.sub(r"[^A-Z0-9]", "", _text(company_tax_id, "company_tax_id", 32).upper())
+        if not tax:
+            raise EngineError("bad_input", "company_tax_id is required (max 32 characters)")
+        alias = tax[2:] if tax.startswith("RO") and tax[2:].isdigit() else ("RO" + tax if tax.isdigit() else tax)
+        try:
+            with self._tx() as c:
+                self._venue_row(c, venue_id)
+                if c.execute("SELECT 1 FROM venues WHERE company_tax_id IN (?, ?) AND id <> ?",
+                             (tax, alias, str(venue_id))).fetchone() is not None:
+                    raise EngineError("bad_input", "this company tax id is already registered")
+                c.execute("UPDATE venues SET name=?, address=?, city=?, capacity=?, company_tax_id=? WHERE id=?",
+                          (name, address, city, capacity, tax, str(venue_id)))
+                self._recompute_onboarding(c, str(venue_id))
+                return self._venue_dict(self._venue_row(c, venue_id))
+        except sqlite3.IntegrityError:
+            raise EngineError("bad_input", "this company tax id is already registered") from None
+
+    def link_payout(self, venue_id, account_ref) -> dict:
+        ref = _text(account_ref, "account_ref", 128)
+        try:
+            with self._tx() as c:
+                self._venue_row(c, venue_id)
+                c.execute("UPDATE venues SET payout_account=?, payout_verified_at=? WHERE id=?",
+                          (ref, _iso(self._now()), str(venue_id)))
+                self._recompute_onboarding(c, str(venue_id))
+                return self._venue_dict(self._venue_row(c, venue_id))
+        except sqlite3.IntegrityError:
+            raise EngineError("bad_input", "this payout account is already linked") from None
+
+    def get_venue(self, venue_id) -> dict:
+        return self._venue_dict(self._venue_row(self._conn(), venue_id))
+
+    # ------------------------------------------------------------------ events
+    def create_event(self, venue_id, title, starts_at_iso, capacity, price_bani, visibility="public") -> dict:
+        title = _text(title, "title")
+        starts = _parse_iso(starts_at_iso, "starts_at")
+        capacity = _int(capacity, "capacity", 1, 5000)
+        price_bani = _int(price_bani, "price_bani", 0, 100_000_000)
+        if visibility not in ("public", "private"):
+            raise EngineError("bad_input", "visibility must be public or private")
+        if starts <= self._now():
+            raise EngineError("bad_input", "starts_at must be in the future")
+        event_id = str(uuid.uuid4())
+        invite = secrets.token_urlsafe(24) if visibility == "private" else None
+        with self._tx() as c:
+            venue = self._venue_row(c, venue_id)
+            if venue["capacity"] is None:
+                raise EngineError("not_active", "complete the venue profile first")
+            if capacity > venue["capacity"]:
+                raise EngineError("bad_input", "event capacity exceeds venue capacity")
+            c.execute("INSERT INTO events (id, venue_id, title, starts_at, visibility, invite_hash, capacity, "
+                      "price_bani) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                      (event_id, str(venue_id), title, _iso(starts), visibility,
+                       _sha256(invite) if invite else None, capacity, price_bani))
+            event = self._event_dict(self._event_row(c, event_id))
+        if invite:
+            event["invite_token"] = invite
+        return event
+
+    def publish_event(self, event_id) -> dict:
+        with self._tx() as c:
+            ev = self._event_row(c, event_id)
+            if ev["status"] == "published":
+                return self._event_dict(ev)
+            if ev["status"] != "draft":
+                raise EngineError("not_active", "event cannot be published")
+            venue = self._venue_row(c, ev["venue_id"])
+            if venue["onboarding"] != "active":
+                raise EngineError("not_active", "venue onboarding is not complete")
+            now = self._now()
+            if ev["starts_at"] <= _iso(now):
+                raise EngineError("expired", "event already started")
+            # Atomic free-trial claim: only one concurrent publisher can take the last slot.
+            claim = c.execute("UPDATE venues SET free_events_used = free_events_used + 1 "
+                              "WHERE id = ? AND free_events_used < ?", (venue["id"], pricing.FREE_EVENTS))
+            if claim.rowcount == 1:
+                tier, flat = "free_trial", 0
+                capacity = min(ev["capacity"], pricing.FREE_EVENT_MAX_TICKETS)
+            else:
+                tier, flat, capacity = "standard", pricing.flat_fee(ev["capacity"]), ev["capacity"]
+            seats = c.execute("SELECT seat_count FROM seat_layouts WHERE event_id = ?", (ev["id"],)).fetchone()
+            if seats is not None and seats["seat_count"] != capacity:
+                # Reserved seating: capacity must stay equal to the number of seats, so the free-trial cap cannot
+                # silently hide some of them. Raising here rolls back the free-trial claim above.
+                raise EngineError("bad_input", f"free trial events allow at most {capacity} seats")
+            c.execute("UPDATE events SET status='published', tier=?, flat_fee_bani=?, capacity=?, published_at=? "
+                      "WHERE id=? AND status='draft'", (tier, flat, capacity, _iso(now), ev["id"]))
+            return self._event_dict(self._event_row(c, ev["id"]))
+
+    def list_public_events(self, city=None) -> list[dict]:
+        sql = ("SELECT e.* FROM events e JOIN venues v ON v.id = e.venue_id "
+               "WHERE e.visibility = 'public' AND e.status = 'published' AND e.starts_at > ?")
+        params: list = [_iso(self._now())]
+        if city is not None:
+            sql += " AND lower(v.city) = ?"
+            params.append(str(city).strip().lower())
+        sql += " ORDER BY e.starts_at, e.id"
+        return [self._event_dict(r) for r in self._conn().execute(sql, params).fetchall()]
+
+    def _check_access(self, ev, invite_token) -> None:
+        """Private events need the invite token; failures are rate-limited per event."""
+        if ev["visibility"] != "private":
+            return
+        key = ("invite", ev["id"])
+        self._limiter.check(key)
+        if not isinstance(invite_token, str) or not invite_token:
+            raise EngineError("forbidden", "invitation required")
+        if not _same(ev["invite_hash"], _sha256(invite_token)):
+            self._limiter.fail(key)
+            raise EngineError("forbidden", "invitation required")
+
+    def get_event(self, event_id, invite_token=None) -> dict:
+        ev = self._event_row(self._conn(), event_id)
+        self._check_access(ev, invite_token)
+        return self._event_dict(ev)
+
+    def set_door_code(self, event_id) -> str:
+        code = f"{secrets.randbelow(10 ** 6):06d}"
+        with self._tx() as c:
+            ev = self._event_row(c, event_id)
+            c.execute("UPDATE events SET access_hash = ? WHERE id = ?", (self._door_hash(ev["id"], code), ev["id"]))
+            # "A new code replaces the old one": sessions opened with the old code (a lost or shared phone) end now.
+            c.execute("DELETE FROM scanner_sessions WHERE event_id = ?", (ev["id"],))
+        return code
+
+    def _door_hash(self, event_id: str, code: str) -> str:
+        # Keyed with the master secret: a leaked database alone cannot be brute-forced (only 10^6 codes) into
+        # a scanner session, which would hand out the event's signing key.
+        return hmac.new(self._master, f"door/{event_id}/{code}".encode(), hashlib.sha256).hexdigest()
+
+    # ------------------------------------------------------------------ checkout
+    def reserve(self, event_id, email, qty, idempotency_key, invite_token=None, seats=None, door_sale=False) -> dict:
+        """`seats` (list of seat ids) is for events with a seat layout: it is required there, refused elsewhere,
+        and `qty` must equal its length. The seats are held with the order for the same HOLD_SECONDS.
+        `door_sale=True` is for the point of sale: the online processing fee is not charged at the door, so the
+        order carries no buyer fee (and the dashboard's buyer-fee total stays true)."""
+        qty = _int(qty, "qty", 1, MAX_QTY)
+        if not isinstance(email, str) or not _EMAIL_RE.match(email.strip()) or len(email) > 320:
+            raise EngineError("bad_input", "a valid email is required")
+        email = email.strip().lower()
+        idem = _text(idempotency_key, "idempotency_key", 128)
+        seat_ids = None if seats is None else self._clean_seat_ids(seats)
+        if seat_ids is not None and len(seat_ids) != qty:
+            raise EngineError("bad_input", "qty must equal the number of seats")
+        ev0 = self._event_row(self._conn(), event_id)
+        self._check_access(ev0, invite_token)
+        event_id = ev0["id"]
+        with self._tx() as c:
+            existing = c.execute("SELECT * FROM orders WHERE event_id = ? AND idempotency_key = ?",
+                                 (event_id, idem)).fetchone()
+            if existing is not None:
+                # A key is only a replay for the buyer who made it: a guessed key must not return someone
+                # else's order (its id opens the ticket page).
+                if (existing["buyer_email"] != email or existing["qty"] != qty
+                        or self._claimed_seat_ids(c, existing["id"]) != (seat_ids or [])):
+                    raise EngineError("bad_input", "idempotency_key was already used with different details")
+                return self._order_dict(c, existing)
+            now = self._now()
+            now_s = _iso(now)
+            # Nothing else frees abandoned holds when no background job runs: do it before counting stock.
+            self._release_stale(c, now_s, event_id)
+            seat_rows = self._seats_for_order(c, event_id, seat_ids)  # None for general admission
+            seat_prices = [r["price_bani"] for r in seat_rows] if seat_rows is not None else None
+            if (sum(seat_prices) if seat_prices is not None else ev0["price_bani"]) == 0:
+                # Free tickets are confirmed at once and never expire: cap what one buyer can take.
+                taken = c.execute("SELECT COALESCE(SUM(qty), 0) FROM orders WHERE event_id = ? AND buyer_email = ? "
+                                  "AND status = 'paid'", (event_id, email)).fetchone()[0]
+                if taken + qty > MAX_QTY:
+                    raise EngineError("bad_input", "ticket limit per email reached for this event")
+            if seat_rows is not None:
+                self._ensure_seats_free(c, event_id, [r["seat_id"] for r in seat_rows])
+            # The oversell guard: one conditional UPDATE.
+            got = c.execute("UPDATE events SET sold = sold + ? WHERE id = ? AND status = 'published' "
+                            "AND starts_at > ? AND sold + ? <= capacity", (qty, event_id, now_s, qty))
+            if got.rowcount != 1:
+                ev = self._event_row(c, event_id)
+                if ev["status"] != "published":
+                    raise EngineError("not_active", "event is not on sale")
+                if ev["starts_at"] <= now_s:
+                    raise EngineError("expired", "event already started")
+                raise EngineError("sold_out", "not enough tickets left")
+            price = ev0["price_bani"]
+            # Seats have their own prices: the fee is computed on their true sum, not on qty x event price.
+            quote = pricing.quote_order(price, qty) if seat_prices is None else pricing.quote_subtotal(sum(seat_prices))
+            if door_sale:
+                quote = pricing.Quote(quote.subtotal, 0, quote.subtotal)
+            order_id = str(uuid.uuid4())
+            free = quote.total == 0
+            hold = _iso(now) if free else _iso(datetime.fromtimestamp(now.timestamp() + HOLD_SECONDS, tz=timezone.utc))
+            c.execute("INSERT INTO orders (id, event_id, buyer_email, qty, subtotal_bani, buyer_fee_bani, "
+                      "commission_bani, total_bani, status, idempotency_key, hold_expires_at, created_at, paid_at) "
+                      "VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+                      (order_id, event_id, email, qty, quote.subtotal, quote.buyer_fee, quote.total,
+                       "paid" if free else "pending", idem, hold, now_s, now_s if free else None))
+            if seat_rows is not None:
+                self._claim_seats(c, order_id, event_id, seat_rows, "sold" if free else "held", now_s)
+            if free:
+                self._issue_tickets(c, order_id, event_id, qty)
+            return self._order_dict(c, c.execute("SELECT * FROM orders WHERE id = ?", (order_id,)).fetchone())
+
+    def confirm_paid(self, psp_event_id, order_id, psp_ref, amount_bani=None) -> list[dict]:
+        """`amount_bani` is what the payment provider says it collected; when given it must equal the order total."""
+        psp_event_id = _text(psp_event_id, "psp_event_id", 200)
+        psp_ref = _text(psp_ref, "psp_ref", 200)
+        if amount_bani is not None:
+            amount_bani = _int(amount_bani, "amount_bani", 0, 2_000_000_000)
+        with self._tx() as c:
+            order = c.execute("SELECT * FROM orders WHERE id = ?", (str(order_id),)).fetchone()
+            if order is None:
+                raise EngineError("not_found", "order not found")
+            if amount_bani is not None and amount_bani != order["total_bani"]:
+                raise EngineError("bad_input", "payment amount does not match the order total")
+            now = self._now()
+            seen = c.execute("INSERT INTO psp_events (id, received_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
+                             (psp_event_id, _iso(now)))
+            if seen.rowcount == 0 or order["status"] in ("paid", "refund_due"):
+                return self._ticket_dicts(c, order["id"])  # replay: nothing changes
+            if order["status"] == "refunded":
+                raise EngineError("bad_input", "order was refunded")
+            ev = self._event_row(c, order["event_id"])
+            if order["status"] == "expired":
+                # Late payment: take the stock back if it is still there, else report it (rolls back).
+                got = c.execute("UPDATE events SET sold = sold + ? WHERE id = ? AND status = 'published' "
+                                "AND sold + ? <= capacity", (order["qty"], ev["id"], order["qty"]))
+                gone = got.rowcount != 1
+                if not gone and not self._reclaim_seats(c, order["id"], ev["id"]):
+                    # reserved seating: somebody else has the seats now, so the stock taken back above goes back too
+                    c.execute("UPDATE events SET sold = sold - ? WHERE id = ?", (order["qty"], ev["id"]))
+                    gone = True
+                if gone:  # stock gone: the buyer paid, so a refund is due
+                    c.execute("UPDATE orders SET status = ?, psp_ref = ? WHERE id = ?",
+                              ("refund_due", psp_ref, order["id"]))
+                    return []
+            start, end = self._month_bounds(now)
+            sold_month = c.execute(
+                "SELECT COALESCE(SUM(o.qty), 0) FROM orders o JOIN events e ON e.id = o.event_id "
+                "WHERE e.venue_id = ? AND o.status = 'paid' AND o.subtotal_bani > 0 "
+                "AND e.tier <> 'free_trial' AND o.paid_at >= ? AND o.paid_at < ?",
+                (ev["venue_id"], start, end)).fetchone()[0]
+            seat_prices = [s["price_bani"] for s in self._order_seats(c, order["id"])]
+            if ev["tier"] == "free_trial":
+                commission = 0
+            elif seat_prices:  # reserved seating: each ticket pays commission on its own seat price
+                commission = pricing.commission_for_prices(sold_month, seat_prices)
+            else:
+                commission = pricing.commission(sold_month, order["qty"], ev["price_bani"])
+            try:
+                c.execute("UPDATE orders SET status='paid', commission_bani=?, psp_ref=?, paid_at=? WHERE id=?",
+                          (commission, psp_ref, _iso(now), order["id"]))
+            except sqlite3.IntegrityError:
+                raise EngineError("bad_input", "psp_ref already used by another order") from None
+            self._issue_tickets(c, order["id"], ev["id"], order["qty"])
+            return self._ticket_dicts(c, order["id"])
+
+    @staticmethod
+    def _release_stale(c, now_s: str, event_id: str | None = None) -> int:
+        """Expire unpaid orders whose hold ran out and give their stock back (runs inside a transaction)."""
+        sql = "SELECT id, event_id, qty FROM orders WHERE status = 'pending' AND hold_expires_at <= ?"
+        params: list = [now_s]
+        if event_id is not None:
+            sql += " AND event_id = ?"
+            params.append(event_id)
+        rows = c.execute(sql, params).fetchall()
+        for r in rows:
+            c.execute("UPDATE orders SET status = 'expired' WHERE id = ? AND status = 'pending'", (r["id"],))
+            c.execute("UPDATE events SET sold = sold - ? WHERE id = ?", (r["qty"], r["event_id"]))
+            c.execute("UPDATE seat_claims SET status = 'released' WHERE order_id = ? AND status = 'held'", (r["id"],))
+        return len(rows)
+
+    def expire_holds(self) -> int:
+        now_s = _iso(self._now())
+        with self._tx() as c:
+            return self._release_stale(c, now_s)
+
+    def cancel_order(self, order_id) -> dict:
+        """The buyer gives up an unpaid order: its stock and seats are released at once (same effect as the hold
+        running out; the order ends as 'expired'). Cancelling an already expired order is harmless; a paid order
+        cannot be cancelled here."""
+        with self._tx() as c:
+            order = c.execute("SELECT * FROM orders WHERE id = ?", (str(order_id),)).fetchone()
+            if order is None:
+                raise EngineError("not_found", "order not found")
+            if order["status"] == "pending":
+                c.execute("UPDATE orders SET status = 'expired' WHERE id = ? AND status = 'pending'", (order["id"],))
+                c.execute("UPDATE events SET sold = sold - ? WHERE id = ?", (order["qty"], order["event_id"]))
+                c.execute("UPDATE seat_claims SET status = 'released' WHERE order_id = ? AND status = 'held'",
+                          (order["id"],))
+            elif order["status"] != "expired":
+                raise EngineError("not_active", "only an unpaid order can be cancelled")
+            return self._order_dict(c, c.execute("SELECT * FROM orders WHERE id = ?", (order["id"],)).fetchone())
+
+    def get_order(self, order_id) -> dict:
+        c = self._conn()
+        row = c.execute("SELECT * FROM orders WHERE id = ?", (str(order_id),)).fetchone()
+        if row is None:
+            raise EngineError("not_found", "order not found")
+        return self._order_dict(c, row)
+
+    def ticket_token(self, ticket_id) -> str:
+        row = self._conn().execute(
+            "SELECT t.id, e.id AS event_id, e.key_version FROM tickets t JOIN events e ON e.id = t.event_id "
+            "WHERE t.id = ?", (str(ticket_id),)).fetchone()
+        if row is None:
+            raise EngineError("not_found", "ticket not found")
+        key = tokens.event_key(self._master, row["event_id"], row["key_version"])
+        return tokens.sign(key, uuid.UUID(row["id"]))
+
+    # ------------------------------------------------------------------ door
+    def scanner_login(self, event_id, door_code) -> dict:
+        ev = self._event_row(self._conn(), event_id)
+        key = ("door", ev["id"])
+        self._limiter.check(key)
+        code = door_code if isinstance(door_code, str) else ""
+        if not _same(ev["access_hash"], self._door_hash(ev["id"], code)):
+            self._limiter.fail(key)
+            raise EngineError("forbidden", "wrong door code")
+        self._limiter.clear(key)
+        session = secrets.token_urlsafe(32)
+        now = self._now()
+        with self._tx() as c:
+            c.execute("INSERT INTO scanner_sessions (token_hash, event_id, created_at, expires_at) VALUES (?,?,?,?)",
+                      (_sha256(session), ev["id"], _iso(now),
+                       _iso(datetime.fromtimestamp(now.timestamp() + SESSION_SECONDS, tz=timezone.utc))))
+        return {"session": session, "event": self._event_dict(ev)}
+
+    def scanner_session(self, session) -> str | None:
+        if not isinstance(session, str) or not session or len(session) > 256:
+            return None
+        h = _sha256(session)
+        row = self._conn().execute("SELECT token_hash, event_id, expires_at FROM scanner_sessions "
+                                   "WHERE token_hash = ?", (h,)).fetchone()
+        if row is None or not _same(row["token_hash"], h) or row["expires_at"] <= _iso(self._now()):
+            return None
+        return row["event_id"]
+
+    def scanner_manifest(self, event_id) -> dict:
+        c = self._conn()
+        ev = self._event_row(c, event_id)
+        key = tokens.event_key(self._master, ev["id"], ev["key_version"])
+        ids = [r["id"] for r in c.execute("SELECT id FROM tickets WHERE event_id = ? AND void = 0 ORDER BY rowid",
+                                          (ev["id"],)).fetchall()]
+        manifest = {"event_key_b64": base64.urlsafe_b64encode(key).decode(), "key_version": ev["key_version"],
+                    "ticket_ids": ids, "event": self._event_dict(ev)}
+        labels = {r["ticket_id"]: r["seat_id"] for r in c.execute(
+            "SELECT ticket_id, seat_id FROM seat_claims WHERE event_id = ? AND ticket_id IS NOT NULL", (ev["id"],))}
+        if labels:  # reserved seating only: lets an offline scanner show the seat of a ticket
+            manifest["seats"] = labels
+        return manifest
+
+    def _log_scan(self, c, ticket_id, event_id, device_id, scanned_s, result) -> None:
+        c.execute("INSERT INTO scan_logs (ticket_id, event_id, device_id, scanned_at, received_at, result) "
+                  "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (device_id, ticket_id, scanned_at) DO NOTHING",
+                  (ticket_id, event_id, device_id, scanned_s, _iso(self._now()), result))
+
+    def _foreign_ticket(self, c, token: str, event_id: str):
+        """Ticket row if `token` is a genuine token of a different event, else None."""
+        try:
+            raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+            tid = str(uuid.UUID(bytes=raw[:16]))
+        except Exception:
+            return None
+        row = c.execute("SELECT t.id, t.event_id, e.key_version FROM tickets t JOIN events e ON e.id = t.event_id "
+                        "WHERE t.id = ?", (tid,)).fetchone()
+        if row is None or row["event_id"] == event_id:
+            return None
+        key = tokens.event_key(self._master, row["event_id"], row["key_version"])
+        return row if tokens.verify(key, token) is not None else None
+
+    def scan(self, event_id, token, device_id, scanned_at_iso, max_future_skew=None) -> dict:
+        """`max_future_skew` (seconds, optional): a scan stamped further ahead than this is a phone with a wrong
+        clock, and for the "who was first" decision it counts as happening now. Without it the client time is
+        trusted as given. The scan is still logged under the client's own value, so re-sends stay harmless."""
+        device_id = _text(device_id, "device_id", 128)
+        at = _parse_iso(scanned_at_iso, "scanned_at")
+        stamp = _iso(at)  # identity of this scan: a re-send carries the same value
+        scanned = stamp   # the time that decides who was first
+        if max_future_skew is not None:
+            now = self._now()
+            if at > now + timedelta(seconds=max_future_skew):
+                scanned = _iso(now)
+        if not isinstance(token, str):
+            token = ""
+        with self._tx() as c:
+            ev = self._event_row(c, event_id)
+            event_id = ev["id"]
+            key = tokens.event_key(self._master, event_id, ev["key_version"])
+            tid = tokens.verify(key, token[:64])
+            ticket = c.execute("SELECT * FROM tickets WHERE id = ?", (str(tid),)).fetchone() if tid else None
+            if ticket is None or ticket["event_id"] != event_id:
+                other = self._foreign_ticket(c, token[:64], event_id) if tid is None else None
+                if other is not None:
+                    self._log_scan(c, other["id"], event_id, device_id, stamp, "wrong_event")
+                    return {"result": "wrong_event", "ticket_id": other["id"], "first_scanned_at": None}
+                self._log_scan(c, None, event_id, device_id, stamp, "forged")
+                return {"result": "forged", "ticket_id": None, "first_scanned_at": None}
+            tid_s = ticket["id"]
+            prior = c.execute("SELECT result FROM scan_logs WHERE device_id = ? AND ticket_id = ? "
+                              "AND scanned_at = ?", (device_id, tid_s, stamp)).fetchone()
+            seat = self._seat_label(c, tid_s)  # reserved seating only: {"seat": "E7"} shows the door staff the place
+            if prior is not None:  # same scan re-sent: report what it currently is, change nothing
+                return {"result": prior["result"], "ticket_id": tid_s, "first_scanned_at": ticket["used_at"], **seat}
+            if ticket["void"]:
+                self._log_scan(c, tid_s, event_id, device_id, stamp, "void")
+                return {"result": "void", "ticket_id": tid_s, "first_scanned_at": ticket["used_at"], **seat}
+            used = ticket["used_at"]
+            if used is None or scanned < used:
+                if used is not None:  # an earlier scan arrived late: it now wins
+                    c.execute("UPDATE scan_logs SET result = 'duplicate' WHERE ticket_id = ? AND result = 'accepted'",
+                              (tid_s,))
+                c.execute("UPDATE tickets SET used_at = ? WHERE id = ?", (scanned, tid_s))
+                self._log_scan(c, tid_s, event_id, device_id, stamp, "accepted")
+                return {"result": "accepted", "ticket_id": tid_s, "first_scanned_at": scanned, **seat}
+            self._log_scan(c, tid_s, event_id, device_id, stamp, "duplicate")
+            return {"result": "duplicate", "ticket_id": tid_s, "first_scanned_at": used, **seat}
+
+    def sync_scans(self, event_id, device_id, scans, max_future_skew=None) -> list[dict]:
+        if not isinstance(scans, (list, tuple)) or len(scans) > 5000:
+            raise EngineError("bad_input", "scans must be a list (max 5000)")
+        parsed = []
+        for s in scans:
+            if not isinstance(s, dict) or "token" not in s or "scanned_at" not in s:
+                raise EngineError("bad_input", "each scan needs token and scanned_at")
+            parsed.append((s["token"], s["scanned_at"], _parse_iso(s["scanned_at"], "scanned_at")))
+        results: dict[int, str] = {}
+        # Process oldest first so earlier scans win without needing a later correction.
+        for idx in sorted(range(len(parsed)), key=lambda i: parsed[i][2]):
+            results[idx] = self.scan(event_id, parsed[idx][0], device_id, parsed[idx][1], max_future_skew)["result"]
+        return [{"token": parsed[i][0], "result": results[i]} for i in range(len(parsed))]
+
+    # ------------------------------------------------------------------ reporting
+    def venue_dashboard(self, venue_id) -> dict:
+        c = self._conn()
+        self._venue_row(c, venue_id)
+        events = []
+        for ev in c.execute("SELECT * FROM events WHERE venue_id = ? ORDER BY starts_at, id", (str(venue_id),)):
+            agg = c.execute(
+                "SELECT COALESCE(SUM(CASE WHEN status='paid' THEN qty END),0) AS sold, "
+                "COALESCE(SUM(CASE WHEN status='pending' THEN qty END),0) AS held, "
+                "COALESCE(SUM(CASE WHEN status='refund_due' THEN 1 END),0) AS refunds, "
+                "COALESCE(SUM(CASE WHEN status='paid' THEN subtotal_bani END),0) AS gross, "
+                "COALESCE(SUM(CASE WHEN status='paid' THEN buyer_fee_bani END),0) AS fees, "
+                "COALESCE(SUM(CASE WHEN status='paid' THEN commission_bani END),0) AS comm "
+                "FROM orders WHERE event_id = ?", (ev["id"],)).fetchone()
+            events.append({"event": self._event_dict(ev), "sold": agg["sold"], "held": agg["held"], "refund_due_orders": agg["refunds"],
+                           "remaining": ev["capacity"] - ev["sold"], "gross_bani": agg["gross"],
+                           "buyer_fees_bani": agg["fees"], "commission_bani": agg["comm"]})
+        start, end = self._month_bounds(self._now())
+        m = c.execute(
+            "SELECT COALESCE(SUM(o.qty),0), COALESCE(SUM(o.commission_bani),0) FROM orders o "
+            "JOIN events e ON e.id = o.event_id WHERE e.venue_id = ? AND o.status = 'paid' "
+            "AND o.subtotal_bani > 0 AND e.tier <> 'free_trial' AND o.paid_at >= ? AND o.paid_at < ?",
+            (str(venue_id), start, end)).fetchone()
+        flat = c.execute("SELECT COALESCE(SUM(flat_fee_bani),0) FROM events WHERE venue_id = ? "
+                         "AND published_at >= ? AND published_at < ?", (str(venue_id), start, end)).fetchone()[0]
+        return {"events": events, "month_tickets": m[0], "month_total_due_bani": m[1] + flat}
+
+    # ------------------------------------------------------------------ reserved seating
+    # Optional per event. An event with no row in seat_layouts is general admission and never touches this code.
+    # Layout generation (the geometry) lives in kronvenue/ext_seating.py; the engine stores and sells seats.
+    # A seat is "active" in at most one order: seat_claims has a unique index on (event_id, seat_id) for the
+    # statuses held and sold, so even a bug here cannot sell a seat twice.
+    @staticmethod
+    def _clean_seat_ids(seats) -> list[str]:
+        """Seat ids as a sorted list of upper-case ids; raises bad_input for anything else."""
+        msg = f"seats must be a list of 1 to {MAX_QTY} seat ids"
+        if not isinstance(seats, (list, tuple)) or not 1 <= len(seats) <= MAX_QTY:
+            raise EngineError("bad_input", msg)
+        out = []
+        for s in seats:
+            s = s.strip().upper() if isinstance(s, str) else ""
+            if not _SEAT_ID_RE.match(s):
+                raise EngineError("bad_input", msg)
+            out.append(s)
+        if len(set(out)) != len(out):
+            raise EngineError("bad_input", "the same seat was chosen twice")
+        return sorted(out)
+
+    @staticmethod
+    def _seat_error(code: str, message: str, seats) -> EngineError:
+        err = EngineError(code, message)
+        err.seats = list(seats)  # which seats the message is about (the API reports them)
+        return err
+
+    @staticmethod
+    def _active_claims(c, event_id: str, seat_ids, not_order: str = "") -> list[str]:
+        """Those of `seat_ids` that are held or sold by an order other than `not_order`."""
+        marks = ",".join("?" * len(seat_ids))
+        rows = c.execute(f"SELECT seat_id FROM seat_claims WHERE event_id = ? AND seat_id IN ({marks}) "
+                         "AND status IN ('held', 'sold') AND order_id <> ?", (event_id, *seat_ids, not_order)).fetchall()
+        return sorted(r["seat_id"] for r in rows)
+
+    def _claimed_seat_ids(self, c, order_id: str) -> list[str]:
+        return sorted(r["seat_id"] for r in c.execute("SELECT seat_id FROM seat_claims WHERE order_id = ?",
+                                                      (order_id,)).fetchall())
+
+    def _seat_rows(self, c, event_id: str, seat_ids) -> list:
+        marks = ",".join("?" * len(seat_ids))
+        rows = c.execute(f"SELECT * FROM event_seats WHERE event_id = ? AND seat_id IN ({marks}) ORDER BY seq",
+                         (event_id, *seat_ids)).fetchall()
+        if len(rows) != len(seat_ids):
+            known = {r["seat_id"] for r in rows}
+            raise self._seat_error("bad_input", "unknown seat", [s for s in seat_ids if s not in known])
+        return rows
+
+    def _seats_for_order(self, c, event_id: str, seat_ids):
+        """Seat rows (in room order) for an order, or None for general admission. A seat map event needs seats,
+        a general-admission event refuses them."""
+        seated = c.execute("SELECT 1 FROM seat_layouts WHERE event_id = ?", (event_id,)).fetchone() is not None
+        if not seated:
+            if seat_ids is not None:
+                raise EngineError("bad_input", "this event has no seat map")
+            return None
+        if seat_ids is None:
+            raise EngineError("bad_input", "seats are required for this event")
+        return self._seat_rows(c, event_id, seat_ids)
+
+    def _ensure_seats_free(self, c, event_id: str, seat_ids) -> None:
+        taken = self._active_claims(c, event_id, seat_ids)
+        if taken:
+            raise self._seat_error("sold_out", "seat is not available", taken)
+
+    def _claim_seats(self, c, order_id: str, event_id: str, seat_rows, status: str, now_s: str) -> None:
+        for i, r in enumerate(seat_rows):
+            try:
+                c.execute("INSERT INTO seat_claims (order_id, event_id, seat_id, seq, price_bani, status, created_at) "
+                          "VALUES (?, ?, ?, ?, ?, ?, ?)",
+                          (order_id, event_id, r["seat_id"], i, r["price_bani"], status, now_s))
+            except sqlite3.IntegrityError:
+                # The unique index on active claims refused a seat the check above did not see: a rival won it.
+                taken = self._active_claims(c, event_id, [x["seat_id"] for x in seat_rows], order_id)
+                raise self._seat_error("sold_out", "seat is not available", taken or [r["seat_id"]]) from None
+
+    def _reclaim_seats(self, c, order_id: str, event_id: str) -> bool:
+        """Late payment on an expired order: hold its released seats again if nobody else has them.
+        True when there was nothing to take back (general admission) or all seats are back."""
+        ids = [r["seat_id"] for r in c.execute("SELECT seat_id FROM seat_claims WHERE order_id = ? "
+                                               "AND status = 'released'", (order_id,)).fetchall()]
+        if not ids:
+            return True
+        if self._active_claims(c, event_id, ids, order_id):
+            return False
+        try:
+            c.execute("UPDATE seat_claims SET status = 'held' WHERE order_id = ? AND status = 'released'", (order_id,))
+        except sqlite3.IntegrityError:
+            return False
+        return True
+
+    @staticmethod
+    def _order_seats(c, order_id: str) -> list[dict]:
+        """The seats of an order that are still its own (held or sold), in the order of the tickets."""
+        rows = c.execute(
+            "SELECT k.seat_id, k.ticket_id, k.price_bani, s.row_label, s.number, s.section, s.seat_type "
+            "FROM seat_claims k JOIN event_seats s ON s.event_id = k.event_id AND s.seat_id = k.seat_id "
+            "WHERE k.order_id = ? AND k.status <> 'released' ORDER BY k.seq", (order_id,)).fetchall()
+        return [{"id": r["seat_id"], "row": r["row_label"], "number": r["number"], "section": r["section"],
+                 "type": r["seat_type"], "price_bani": r["price_bani"], "ticket_id": r["ticket_id"]} for r in rows]
+
+    @staticmethod
+    def _seat_label(c, ticket_id: str) -> dict:
+        row = c.execute("SELECT seat_id FROM seat_claims WHERE ticket_id = ?", (ticket_id,)).fetchone()
+        return {"seat": row["seat_id"]} if row is not None else {}
+
+    @staticmethod
+    def _seat_number(value, field: str, lo: float, hi: float) -> float:
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or not lo <= value <= hi:
+            raise EngineError("bad_input", f"seat {field} is not valid")
+        return float(value)
+
+    def set_seat_layout(self, event_id, layout, vip_surcharge_bani=0, wheelchair_bani=None) -> dict:
+        """Attach (or replace) the seat layout of a DRAFT event. `layout` is what
+        `kronvenue.ext_seating.generate_layout` returns ({kind, seats: [{id, row, number, type, x, y, ...}], ...}).
+
+        Prices in bani are fixed here, one per seat: standard = the event price, vip = event price + surcharge,
+        wheelchair = `wheelchair_bani` or the event price. Event capacity becomes the number of seats."""
+        if not isinstance(layout, dict) or not isinstance(layout.get("seats"), list) \
+                or not 1 <= len(layout["seats"]) <= MAX_SEATS:
+            raise EngineError("bad_input", f"a seat layout has 1 to {MAX_SEATS} seats")
+        kind = _text(layout.get("kind"), "kind", 32)
+        surcharge = _int(vip_surcharge_bani, "vip_surcharge_bani", 0, 100_000_000)
+        if wheelchair_bani is not None:
+            wheelchair_bani = _int(wheelchair_bani, "wheelchair_bani", 0, 100_000_000)
+        seats, seen = [], set()
+        for i, s in enumerate(layout["seats"]):
+            if not isinstance(s, dict) or not isinstance(s.get("id"), str) or not _SEAT_ID_RE.match(s["id"]) \
+                    or s.get("type") not in SEAT_TYPES or not isinstance(s.get("row"), str) \
+                    or not re.match(r"^[A-Z]{1,2}$", s["row"]) or s["id"] in seen:
+                raise EngineError("bad_input", "the seat layout is not valid")
+            seen.add(s["id"])
+            seats.append((s["id"], i, s["row"], _int(s.get("number"), "seat number", 1, 999),
+                          _int(s.get("section", 1), "seat section", 1, 99), s["type"],
+                          self._seat_number(s.get("x"), "x", -10_000, 10_000),
+                          self._seat_number(s.get("y"), "y", -10_000, 10_000),
+                          self._seat_number(s.get("rot", 0), "rotation", -360, 360)))
+        meta = {k: layout[k] for k in ("params", "front", "bounds", "rows", "sections") if k in layout}
+        with self._tx() as c:
+            ev = self._event_row(c, event_id)
+            if ev["status"] != "draft":
+                raise EngineError("not_active", "the seat layout can only be changed while the event is a draft")
+            venue = self._venue_row(c, ev["venue_id"])
+            if venue["capacity"] is not None and len(seats) > venue["capacity"]:
+                raise EngineError("bad_input", "the seat layout has more seats than the venue capacity")
+            std = ev["price_bani"]
+            prices = {"standard": std, "vip": std + surcharge,
+                      "wheelchair": std if wheelchair_bani is None else wheelchair_bani}
+            for p in prices.values():
+                _int(p, "price_bani", 0, 100_000_000)
+            if c.execute("SELECT 1 FROM seat_claims WHERE event_id = ?", (ev["id"],)).fetchone() is not None:
+                raise EngineError("not_active", "the seat layout can only be changed while the event is a draft")
+            c.execute("DELETE FROM event_seats WHERE event_id = ?", (ev["id"],))
+            c.execute("DELETE FROM seat_layouts WHERE event_id = ?", (ev["id"],))
+            c.execute("INSERT INTO seat_layouts (event_id, kind, meta_json, seat_count, vip_surcharge_bani, created_at) "
+                      "VALUES (?, ?, ?, ?, ?, ?)",
+                      (ev["id"], kind, json.dumps(meta, separators=(",", ":")), len(seats), surcharge,
+                       _iso(self._now())))
+            for sid, seq, row, number, section, stype, x, y, rot in seats:
+                c.execute("INSERT INTO event_seats (event_id, seat_id, seq, row_label, number, section, seat_type, "
+                          "price_bani, x, y, rot) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                          (ev["id"], sid, seq, row, number, section, stype, prices[stype], x, y, rot))
+            c.execute("UPDATE events SET capacity = ? WHERE id = ? AND status = 'draft'", (len(seats), ev["id"]))
+            return self._event_dict(self._event_row(c, ev["id"]))
+
+    def remove_seat_layout(self, event_id) -> dict:
+        """Back to general admission (draft events only). The capacity stays as it is."""
+        with self._tx() as c:
+            ev = self._event_row(c, event_id)
+            if ev["status"] != "draft" or c.execute("SELECT 1 FROM seat_claims WHERE event_id = ?",
+                                                    (ev["id"],)).fetchone() is not None:
+                raise EngineError("not_active", "the seat layout can only be changed while the event is a draft")
+            c.execute("DELETE FROM event_seats WHERE event_id = ?", (ev["id"],))
+            c.execute("DELETE FROM seat_layouts WHERE event_id = ?", (ev["id"],))
+            return self._event_dict(ev)
+
+    def seat_layout(self, event_id) -> dict | None:
+        """Summary of an event's seat layout, or None for a general-admission event."""
+        c = self._conn()
+        row = c.execute("SELECT * FROM seat_layouts WHERE event_id = ?", (str(event_id),)).fetchone()
+        if row is None:
+            return None
+        prices = {r["seat_type"]: r["price_bani"] for r in c.execute(
+            "SELECT seat_type, MIN(price_bani) AS price_bani FROM event_seats WHERE event_id = ? GROUP BY seat_type",
+            (row["event_id"],))}
+        return {"event_id": row["event_id"], "kind": row["kind"], "seat_count": row["seat_count"],
+                "vip_surcharge_bani": row["vip_surcharge_bani"], "prices": prices, "meta": json.loads(row["meta_json"])}
+
+    def seat_map(self, event_id) -> dict:
+        """Every seat with its status: available, held (an unpaid order holds it) or sold. Never any buyer data.
+        A hold whose time ran out shows as available even before the sweep releases it."""
+        info = self.seat_layout(event_id)
+        if info is None:
+            raise EngineError("not_found", "seat layout not found")
+        rows = self._conn().execute(
+            "SELECT s.seat_id, s.row_label, s.number, s.section, s.seat_type, s.price_bani, s.x, s.y, s.rot, "
+            "CASE WHEN k.status = 'sold' THEN 'sold' "
+            "WHEN k.status = 'held' AND o.hold_expires_at > ? THEN 'held' ELSE 'available' END AS status "
+            "FROM event_seats s "
+            "LEFT JOIN seat_claims k ON k.event_id = s.event_id AND k.seat_id = s.seat_id AND k.status IN ('held', 'sold') "
+            "LEFT JOIN orders o ON o.id = k.order_id WHERE s.event_id = ? ORDER BY s.seq",
+            (_iso(self._now()), info["event_id"])).fetchall()
+        seats = [{"id": r["seat_id"], "row": r["row_label"], "number": r["number"], "section": r["section"],
+                  "type": r["seat_type"], "price_bani": r["price_bani"], "x": r["x"], "y": r["y"], "rot": r["rot"],
+                  "status": r["status"]} for r in rows]
+        counts = {"available": 0, "held": 0, "sold": 0}
+        for s in seats:
+            counts[s["status"]] += 1
+        return {**info, "seats": seats, "counts": counts}
+
+    def seat_quote(self, event_id, seat_ids) -> dict:
+        """What these seats cost: per-seat prices, the buyer fee computed on their true sum, the total.
+        Says nothing about availability."""
+        ids = self._clean_seat_ids(seat_ids)
+        c = self._conn()
+        ev = self._event_row(c, event_id)
+        if self._seats_for_order(c, ev["id"], ids) is None:
+            raise EngineError("bad_input", "seats are required for this event")  # unreachable: no layout, ids given
+        rows = self._seat_rows(c, ev["id"], ids)
+        q = pricing.quote_subtotal(sum(r["price_bani"] for r in rows))
+        return {"qty": len(rows), "subtotal_bani": q.subtotal, "buyer_fee_bani": q.buyer_fee, "total_bani": q.total,
+                "seats": [{"id": r["seat_id"], "row": r["row_label"], "number": r["number"], "type": r["seat_type"],
+                           "price_bani": r["price_bani"]} for r in rows]}
+
+    # ------------------------------------------------------------------ voiding an order (added for the POS)
+    def void_order(self, venue_id, order_id) -> dict:
+        """Undo an order that belongs to this venue (a point-of-sale refund, or a sale that failed half way).
+        A paid order becomes 'refunded': its tickets are voided (the scanner answers 'void') and the places of the
+        tickets nobody has used go back on sale. An unpaid order is released like `cancel_order`. Repeating the call
+        on a finished order changes nothing. An order of another venue is 'not found'. No money moves here."""
+        with self._tx() as c:
+            order = c.execute("SELECT o.*, e.venue_id AS ev_venue FROM orders o JOIN events e ON e.id = o.event_id "
+                              "WHERE o.id = ?", (str(order_id),)).fetchone()
+            if order is None or order["ev_venue"] != str(venue_id):
+                raise EngineError("not_found", "order not found")
+            status, returned = order["status"], 0
+            if status == "pending":
+                c.execute("UPDATE orders SET status = 'expired' WHERE id = ? AND status = 'pending'", (order["id"],))
+                c.execute("UPDATE events SET sold = sold - ? WHERE id = ?", (order["qty"], order["event_id"]))
+                status, returned = "expired", order["qty"]
+            elif status == "paid":
+                returned = c.execute("SELECT COUNT(*) FROM tickets WHERE order_id = ? AND void = 0 AND used_at IS NULL",
+                                     (order["id"],)).fetchone()[0]
+                c.execute("UPDATE tickets SET void = 1 WHERE order_id = ?", (order["id"],))
+                c.execute("UPDATE orders SET status = 'refunded' WHERE id = ? AND status = 'paid'", (order["id"],))
+                c.execute("UPDATE events SET sold = sold - ? WHERE id = ?", (returned, order["event_id"]))
+                status = "refunded"
+            elif status not in ("expired", "refunded"):
+                raise EngineError("bad_input", "order cannot be voided")  # refund_due: money is owed, not stock
+            c.execute("UPDATE seat_claims SET status = 'released' WHERE order_id = ? AND status IN ('held', 'sold')",
+                      (order["id"],))
+            return {"order_id": order["id"], "status": status, "seats_returned": returned}

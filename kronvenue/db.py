@@ -1,0 +1,175 @@
+﻿"""SQLite storage for the KronVenue MVP.
+
+Equivalent to migrations/001_init.sql (the PostgreSQL target). Differences are only the
+type mapping: uuid/timestamptz/bytea/enum columns are TEXT (ISO-8601 UTC strings, hex hashes,
+CHECK ... IN (...) lists). Statements stay portable (no INSERT OR REPLACE, ON CONFLICT is used).
+
+Columns beyond 001_init.sql (the migration needs a matching 002 for Postgres):
+  venues.api_key_hash, events.door_hash (door code hash; 001 has access_hash), events.published_at,
+  orders.paid_at, table scanner_sessions.
+Reserved seating adds the tables seat_layouts, event_seats and seat_claims (see migrations/003_seating.sql).
+"""
+from __future__ import annotations
+
+import sqlite3
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS venues (
+  id                 TEXT PRIMARY KEY,
+  owner_email        TEXT NOT NULL UNIQUE,
+  api_key_hash       TEXT NOT NULL UNIQUE,
+  name               TEXT,
+  address            TEXT,
+  city               TEXT,
+  lat                REAL,
+  lng                REAL,
+  capacity           INTEGER CHECK (capacity BETWEEN 1 AND 5000),
+  company_tax_id     TEXT UNIQUE,
+  onboarding         TEXT NOT NULL DEFAULT 'draft'
+                     CHECK (onboarding IN ('draft','profile_done','payout_linked','active')),
+  payout_account     TEXT UNIQUE,
+  payout_verified_at TEXT,
+  free_events_used   INTEGER NOT NULL DEFAULT 0 CHECK (free_events_used BETWEEN 0 AND 2),
+  created_at         TEXT NOT NULL,
+  CHECK (onboarding <> 'active' OR (name IS NOT NULL AND capacity IS NOT NULL
+         AND payout_account IS NOT NULL AND payout_verified_at IS NOT NULL))
+);
+
+CREATE TABLE IF NOT EXISTS events (
+  id             TEXT PRIMARY KEY,
+  venue_id       TEXT NOT NULL REFERENCES venues(id),
+  title          TEXT NOT NULL,
+  starts_at      TEXT NOT NULL,
+  visibility     TEXT NOT NULL DEFAULT 'public' CHECK (visibility IN ('public','private')),
+  invite_hash    TEXT,
+  access_hash    TEXT,
+  capacity       INTEGER NOT NULL CHECK (capacity > 0),
+  sold           INTEGER NOT NULL DEFAULT 0,
+  price_bani     INTEGER NOT NULL CHECK (price_bani >= 0),
+  currency       TEXT NOT NULL DEFAULT 'RON',
+  tier           TEXT CHECK (tier IN ('free_trial','standard')),
+  flat_fee_bani  INTEGER NOT NULL DEFAULT 0,
+  status         TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published','cancelled')),
+  key_version    INTEGER NOT NULL DEFAULT 1,
+  published_at   TEXT,
+  CHECK (sold >= 0 AND sold <= capacity),
+  CHECK (visibility = 'public' OR invite_hash IS NOT NULL)
+);
+CREATE INDEX IF NOT EXISTS events_public_upcoming ON events (starts_at)
+  WHERE visibility = 'public' AND status = 'published';
+CREATE INDEX IF NOT EXISTS events_venue ON events (venue_id, starts_at);
+
+CREATE TABLE IF NOT EXISTS orders (
+  id              TEXT PRIMARY KEY,
+  event_id        TEXT NOT NULL REFERENCES events(id),
+  buyer_email     TEXT NOT NULL,
+  qty             INTEGER NOT NULL CHECK (qty BETWEEN 1 AND 10),
+  subtotal_bani   INTEGER NOT NULL,
+  buyer_fee_bani  INTEGER NOT NULL,
+  commission_bani INTEGER NOT NULL DEFAULT 0,
+  total_bani      INTEGER NOT NULL,
+  status          TEXT NOT NULL DEFAULT 'pending'
+                  CHECK (status IN ('pending','paid','expired','refunded','refund_due')),
+  idempotency_key TEXT NOT NULL,
+  psp_ref         TEXT UNIQUE,
+  hold_expires_at TEXT NOT NULL,
+  created_at      TEXT NOT NULL,
+  paid_at         TEXT,
+  UNIQUE (event_id, idempotency_key),
+  CHECK (total_bani = subtotal_bani + buyer_fee_bani)
+);
+CREATE INDEX IF NOT EXISTS orders_expiry ON orders (hold_expires_at) WHERE status = 'pending';
+
+CREATE TABLE IF NOT EXISTS tickets (
+  id        TEXT PRIMARY KEY,
+  order_id  TEXT NOT NULL REFERENCES orders(id),
+  event_id  TEXT NOT NULL REFERENCES events(id),
+  used_at   TEXT,
+  void      INTEGER NOT NULL DEFAULT 0 CHECK (void IN (0,1))
+);
+CREATE INDEX IF NOT EXISTS tickets_event ON tickets (event_id);
+
+CREATE TABLE IF NOT EXISTS scan_logs (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  ticket_id   TEXT REFERENCES tickets(id),
+  event_id    TEXT NOT NULL,
+  device_id   TEXT NOT NULL,
+  scanned_at  TEXT NOT NULL,
+  received_at TEXT NOT NULL,
+  result      TEXT NOT NULL CHECK (result IN ('accepted','duplicate','forged','wrong_event','void')),
+  UNIQUE (device_id, ticket_id, scanned_at)
+);
+
+CREATE TABLE IF NOT EXISTS psp_events (
+  id          TEXT PRIMARY KEY,
+  received_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS scanner_sessions (
+  token_hash TEXT PRIMARY KEY,
+  event_id   TEXT NOT NULL REFERENCES events(id),
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+
+-- Reserved seating (optional per event; an event with no row in seat_layouts is general admission).
+-- Mirrored for PostgreSQL in migrations/003_seating.sql.
+CREATE TABLE IF NOT EXISTS seat_layouts (
+  event_id           TEXT PRIMARY KEY REFERENCES events(id),
+  kind               TEXT NOT NULL,
+  meta_json          TEXT NOT NULL,
+  seat_count         INTEGER NOT NULL CHECK (seat_count > 0),
+  vip_surcharge_bani INTEGER NOT NULL DEFAULT 0 CHECK (vip_surcharge_bani >= 0),
+  created_at         TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS event_seats (
+  event_id   TEXT NOT NULL REFERENCES events(id),
+  seat_id    TEXT NOT NULL,
+  seq        INTEGER NOT NULL,
+  row_label  TEXT NOT NULL,
+  number     INTEGER NOT NULL CHECK (number > 0),
+  section    INTEGER NOT NULL DEFAULT 1,
+  seat_type  TEXT NOT NULL CHECK (seat_type IN ('standard','vip','wheelchair')),
+  price_bani INTEGER NOT NULL CHECK (price_bani >= 0),
+  x          REAL NOT NULL,
+  y          REAL NOT NULL,
+  rot        REAL NOT NULL DEFAULT 0,
+  PRIMARY KEY (event_id, seat_id),
+  UNIQUE (event_id, seq)
+);
+
+-- One row per seat of an order. 'held' while the order waits for payment, 'sold' once tickets exist,
+-- 'released' when the hold expired or the order was cancelled. The partial unique index is the guarantee
+-- that a seat is never active in two orders, whatever the application code does.
+CREATE TABLE IF NOT EXISTS seat_claims (
+  order_id   TEXT NOT NULL REFERENCES orders(id),
+  event_id   TEXT NOT NULL,
+  seat_id    TEXT NOT NULL,
+  seq        INTEGER NOT NULL,
+  price_bani INTEGER NOT NULL CHECK (price_bani >= 0),
+  status     TEXT NOT NULL CHECK (status IN ('held','sold','released')),
+  ticket_id  TEXT REFERENCES tickets(id),
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (order_id, seat_id),
+  FOREIGN KEY (event_id, seat_id) REFERENCES event_seats (event_id, seat_id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS seat_claims_active ON seat_claims (event_id, seat_id)
+  WHERE status IN ('held', 'sold');
+CREATE INDEX IF NOT EXISTS seat_claims_ticket ON seat_claims (ticket_id) WHERE ticket_id IS NOT NULL;
+"""
+
+
+def connect(path: str) -> sqlite3.Connection:
+    """Open a connection: autocommit mode (transactions are explicit), WAL, foreign keys on."""
+    conn = sqlite3.connect(path, timeout=30.0, isolation_level=None)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 30000")
+    conn.execute("PRAGMA journal_mode = WAL")
+    conn.execute("PRAGMA synchronous = NORMAL")
+    conn.execute("PRAGMA foreign_keys = ON")
+    return conn
+
+
+def create_schema(conn: sqlite3.Connection) -> None:
+    conn.executescript(SCHEMA)

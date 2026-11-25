@@ -1,0 +1,9 @@
+[project]
+name = "kronvenue"
+version = "0.1.0"
+description = "Ticketing for small hospitality venues in Romania"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools]
+packages = ["kronvenue"]

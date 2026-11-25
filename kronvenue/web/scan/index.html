@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="ro">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdnjs.cloudflare.com; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self' https://cdnjs.cloudflare.com; manifest-src 'self'; worker-src 'self'; base-uri 'self'; form-action 'self'">
+<meta name="theme-color" content="#1e252b">
+<title>KronVenue Scanner</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="scan.css">
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Sari la conținut</a>
+
+<header class="bar" id="bar">
+  <strong class="brand">KronVenue</strong>
+  <span class="event-name" id="event-name"></span>
+  <button type="button" class="btn small" id="lang-btn" aria-label="Limba / Language">EN</button>
+  <button type="button" class="btn small" id="logout-btn" hidden data-i18n="logout">Ieși</button>
+</header>
+
+<main id="main">
+  <!-- Screen 1: login -->
+  <section id="screen-login" class="screen" aria-labelledby="login-title">
+    <h1 id="login-title" data-i18n="login_title">Autentificare staff</h1>
+    <form id="login-form" autocomplete="off" novalidate>
+      <label for="event-id" data-i18n="event_id">ID eveniment</label>
+      <input id="event-id" name="event_id" type="text" autocapitalize="off" autocorrect="off" spellcheck="false" required>
+      <label for="door-code" data-i18n="door_code">Cod ușă (6 cifre)</label>
+      <input id="door-code" name="door_code" type="password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocomplete="off" required>
+      <button type="submit" class="btn primary big" id="login-btn" data-i18n="login">Intră</button>
+      <p class="error" id="login-error" role="alert"></p>
+    </form>
+  </section>
+
+  <!-- Screen 2: scanner -->
+  <section id="screen-scan" class="screen" hidden aria-label="Scanner">
+    <div class="counter" aria-live="polite">
+      <span data-i18n="admitted">Admiși</span>
+      <strong id="counter">0 / 0</strong>
+    </div>
+    <div class="status" id="status" role="status" aria-live="polite"></div>
+    <button type="button" class="status conflict" id="conflict-btn" hidden></button>
+
+    <div class="video-wrap">
+      <video id="video" playsinline muted></video>
+      <div class="reticle" aria-hidden="true"></div>
+      <p class="cam-msg" id="cam-msg" role="status"></p>
+    </div>
+
+    <div class="actions">
+      <button type="button" class="btn big" id="torch-btn" hidden data-i18n="torch">Lanternă</button>
+      <button type="button" class="btn big" id="manual-btn" aria-expanded="false" aria-controls="manual-panel" data-i18n="manual">Cod manual</button>
+    </div>
+
+    <form id="manual-panel" hidden autocomplete="off" novalidate>
+      <label for="manual-code" data-i18n="manual_label">Cod bilet (43 de caractere)</label>
+      <input id="manual-code" type="text" maxlength="60" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <button type="submit" class="btn primary big" data-i18n="check">Verifică</button>
+    </form>
+  </section>
+</main>
+
+<!-- Full-screen result -->
+<div id="result" class="result" hidden role="alertdialog" aria-modal="true" aria-labelledby="result-title" tabindex="-1">
+  <div class="result-icon" id="result-icon" aria-hidden="true"></div>
+  <h2 id="result-title"></h2>
+  <p id="result-sub"></p>
+  <p class="result-hint" data-i18n="tap_continue">Atinge pentru a continua</p>
+</div>
+
+<script type="module" src="scan.js"></script>
+</body>
+</html>

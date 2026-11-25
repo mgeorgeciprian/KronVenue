@@ -1,0 +1,16 @@
+{
+  "name": "KronVenue Scanner",
+  "short_name": "Scanner",
+  "description": "Scanner de bilete pentru ușă / Door ticket scanner",
+  "lang": "ro",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#1e252b",
+  "theme_color": "#1e252b",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
+  ]
+}

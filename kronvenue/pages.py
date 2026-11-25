@@ -1,0 +1,589 @@
+"""Server-rendered HTML for KronVenue (string templates, standard library only).
+
+Rules kept here:
+- Every dynamic value goes through `esc()` (html.escape, quote=True) before it enters markup.
+- All visible text comes from kronvenue.i18n (Romanian and English); nothing is hard-coded.
+- No inline scripts and no style attributes (the CSP allows only 'self' and cdnjs scripts).
+- Invite tokens and door codes are never rendered here; the browser scripts handle them from
+  the one-time API response (or the URL the visitor already holds).
+- Pricing numbers come from kronvenue.pricing; rules are not duplicated.
+"""
+from __future__ import annotations
+
+import html
+import json
+import re
+from datetime import datetime, timedelta, timezone
+
+from . import i18n, pricing
+from .i18n import MONTHS, tr
+
+QR_LIB_URL = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"
+
+
+def esc(value) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def L(lang: str, key: str, **kw) -> str:
+    """Escaped text from the shared strings table."""
+    return esc(tr(lang, key, **kw))
+
+
+def money(bani: int, lang: str = "ro") -> str:
+    """'30,00 RON' in Romanian, '30.00 RON' in English."""
+    sign = "-" if bani < 0 else ""
+    whole, frac = divmod(abs(int(bani)), 100)
+    grouped = f"{whole:,}".replace(",", "." if lang == "ro" else ",")
+    return f"{sign}{grouped}{',' if lang == 'ro' else '.'}{frac:02d} RON"
+
+
+def _pct(bps: int, lang: str) -> str:
+    whole, rem = divmod(bps, 100)
+    txt = str(whole) if rem == 0 else f"{whole}.{rem:02d}".rstrip("0")
+    return txt.replace(".", ",") if lang == "ro" else txt
+
+
+def _last_sunday(year: int, month: int) -> datetime:
+    d = datetime(year, month, 31, 1, 0, tzinfo=timezone.utc)
+    return d - timedelta(days=(d.weekday() + 1) % 7)
+
+
+def ro_local(dt: datetime) -> datetime:
+    """UTC -> Romania wall time (EET/EEST by the EU rule), without needing tzdata."""
+    dt = dt.astimezone(timezone.utc)
+    summer = _last_sunday(dt.year, 3) <= dt < _last_sunday(dt.year, 10)
+    return (dt + timedelta(hours=3 if summer else 2)).replace(tzinfo=None)
+
+
+def fmt_when(iso: str, lang: str = "ro") -> str:
+    try:
+        loc = ro_local(datetime.fromisoformat(str(iso)))
+    except ValueError:
+        return ""
+    return f"{loc.day} {MONTHS.get(lang, MONTHS['ro'])[loc.month - 1]} {loc.year}, {loc:%H:%M}"
+
+
+# --------------------------------------------------------------------------- layout
+
+def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noindex: bool = False,
+           page: str = "", styles=()) -> str:
+    """`title` is raw text (escaped here once). `styles` are extra stylesheets from /static/ (seatmap.css)."""
+    other = "en" if lang == "ro" else "ro"
+    robots = '<meta name="robots" content="noindex, nofollow">' if noindex else ""
+    extra_css = "".join(f'\n<link rel="stylesheet" href="/static/{esc(s)}">' for s in styles)
+    ext = "".join(f'<script src="{esc(u)}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
+                  for u in ext_scripts)
+    own = "".join(f'<script src="/static/{esc(s)}" defer></script>' for s in ("i18n.js", "common.js", *scripts))
+    return f"""<!doctype html>
+<html lang="{esc(lang)}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" content="#1e252b">
+<title>{esc(title)} - KronVenue</title>
+{robots}
+<link rel="icon" href="/scan/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/app.css">{extra_css}
+</head>
+<body data-page="{esc(page)}">
+<a class="skip" href="#main">{L(lang, 'a11y.skip')}</a>
+<header class="site">
+  <div class="wrap bar">
+    <a class="brand" href="/"><span class="dot" aria-hidden="true"></span>KronVenue</a>
+    <nav aria-label="{L(lang, 'nav.aria')}">
+      <a href="/start">{L(lang, 'nav.start')}</a>
+      <a href="/dashboard">{L(lang, 'nav.dash')}</a>
+      <a href="/scan/">{L(lang, 'nav.scan')}</a>
+      <button type="button" id="theme-toggle" class="theme" hidden aria-pressed="false" aria-label="{L(lang, 'ui.theme')}"><span aria-hidden="true"></span></button>
+      <a id="lang-toggle" class="lang" href="?lang={esc(other)}" data-lang="{esc(other)}" hreflang="{esc(other)}" lang="{esc(other)}" aria-label="{L(lang, 'lang.switch_label')}">{L(lang, 'lang.switch')}</a>
+    </nav>
+  </div>
+</header>
+<main id="main" class="wrap" tabindex="-1">
+{body}
+</main>
+<footer class="site"><div class="wrap">{L(lang, 'footer.text')}</div></footer>
+{ext}{own}
+</body>
+</html>
+"""
+
+
+def error_page(lang: str, status: int, message: str | None = None) -> str:
+    h = tr(lang, "error.404_h") if status == 404 else tr(lang, "error.h")
+    if message:
+        msg = message
+    elif status == 404:
+        msg = tr(lang, "error.404")
+    elif status == 405:
+        msg = tr(lang, "error.405")
+    else:
+        msg = tr(lang, "error.500")
+    body = (f'<section class="card center"><h1>{esc(h)}</h1><p>{esc(msg)}</p>'
+            f'<p><a class="btn" href="/">{L(lang, "error.home")}</a></p></section>')
+    return layout(lang, h, body, noindex=True, page="error")
+
+
+# --------------------------------------------------------------------------- landing
+
+def date_block(lang: str, iso) -> str:
+    """Decorative calendar block: weekday, big day number, month (Romania wall time). Empty when the date is unusable.
+    It is aria-hidden: the full date is always printed next to it."""
+    try:
+        loc = ro_local(datetime.fromisoformat(str(iso)))
+    except ValueError:
+        return ""
+    return (f'<time class="date-block" datetime="{esc(iso)}" aria-hidden="true">'
+            f'<span class="wd">{L(lang, f"ui.wd_{loc.weekday()}")}</span><b class="d">{loc.day}</b>'
+            f'<span class="m">{L(lang, f"ui.mon_{loc.month}")}</span></time>')
+
+
+def _event_card(lang: str, ev: dict) -> str:
+    price = L(lang, "common.free") if not ev.get("price_bani") else esc(money(ev["price_bani"], lang))
+    v = ev.get("venue") or {}
+    place = ", ".join(x for x in (v.get("name"), v.get("city")) if x)
+    return (f'<li class="card ev">{date_block(lang, ev["starts_at"])}'
+            f'<a class="ev-title" href="/e/{esc(ev["id"])}">{esc(ev["title"])}</a>'
+            f'<span class="muted">{esc(fmt_when(ev["starts_at"], lang))}</span>'
+            f'<span class="muted">{esc(place)}</span><strong>{price}</strong></li>')
+
+
+def landing(lang: str, events: list[dict]) -> str:
+    bands = pricing.BANDS
+    price_lines = [
+        L(lang, "home.price_free", n=pricing.FREE_EVENTS, m=pricing.FREE_EVENT_MAX_TICKETS),
+        L(lang, "home.price_flat", small=money(pricing.FLAT_FEE_SMALL_BANI, lang),
+          big=money(pricing.FLAT_FEE_BIG_BANI, lang), big_min=pricing.BIG_EVENT_MIN_CAPACITY),
+        L(lang, "home.price_comm", hi=_pct(bands[0].bps, lang), lo=_pct(bands[-1].bps, lang)),
+        L(lang, "home.price_buyer", bps=_pct(pricing.BUYER_FEE_BPS, lang),
+          fixed=money(pricing.BUYER_FEE_FIXED_BANI, lang)),
+    ]
+    items = ("".join(_event_card(lang, e) for e in events[:12])
+             or f'<li class="muted">{L(lang, "home.upcoming_none")}</li>')
+    body = f"""
+<section class="hero">
+  <h1>{L(lang, 'home.hero_h')}</h1>
+  <p class="lead">{L(lang, 'home.hero_p')}</p>
+  <p><a class="btn primary big" href="/start">{L(lang, 'home.cta_start')}</a>
+     <a class="btn big" href="/dashboard">{L(lang, 'home.cta_dash')}</a></p>
+</section>
+<section aria-labelledby="how-h">
+  <h2 id="how-h">{L(lang, 'home.how_h')}</h2>
+  <div class="grid3">
+    <div class="card"><h3>{L(lang, 'home.how1_h')}</h3><p>{L(lang, 'home.how1_p')}</p></div>
+    <div class="card"><h3>{L(lang, 'home.how2_h')}</h3><p>{L(lang, 'home.how2_p')}</p></div>
+    <div class="card"><h3>{L(lang, 'home.how3_h')}</h3><p>{L(lang, 'home.how3_p')}</p></div>
+  </div>
+</section>
+<section aria-labelledby="price-h">
+  <h2 id="price-h">{L(lang, 'home.price_h')}</h2>
+  <ul class="plain">{''.join(f'<li>{x}</li>' for x in price_lines)}</ul>
+</section>
+<section aria-labelledby="up-h">
+  <h2 id="up-h">{L(lang, 'home.upcoming_h')}</h2>
+  <ul class="list">{items}</ul>
+</section>
+"""
+    return layout(lang, tr(lang, "home.title"), body, page="landing")
+
+
+# --------------------------------------------------------------------------- onboarding wizard
+
+def _field(lang: str, fid: str, label_key: str, *, type_: str = "text", hint_key: str = "",
+           extra: str = "", wrap_attrs: str = "") -> str:
+    hint = f'<p class="hint" id="{fid}-hint">{L(lang, hint_key)}</p>' if hint_key else ""
+    desc = f"{fid}-hint {fid}-msg" if hint_key else f"{fid}-msg"
+    return (f'<div class="field"{wrap_attrs}><label for="{fid}">{L(lang, label_key)}</label>'
+            f'<input id="{fid}" name="{fid}" type="{type_}" aria-describedby="{desc}" {extra}>'
+            f'{hint}<p class="msg" id="{fid}-msg" role="status"></p></div>')
+
+
+def start_page(lang: str) -> str:
+    steps = "".join(
+        f'<li data-step="{i}"><span class="n">{i}</span> {L(lang, k)}</li>'
+        for i, k in ((1, "wiz.s1"), (2, "wiz.s2"), (3, "wiz.s3"), (4, "wiz.s4")))
+    s1 = "".join([
+        _field(lang, "owner_email", "wiz.f_email", type_="email", extra='autocomplete="email" maxlength="254" required',
+               wrap_attrs=' id="owner-wrap"'),
+        _field(lang, "name", "wiz.f_name", extra='autocomplete="organization" maxlength="200" required'),
+        _field(lang, "address", "wiz.f_address", extra='autocomplete="street-address" maxlength="300" required'),
+        _field(lang, "city", "wiz.f_city", extra='autocomplete="address-level2" maxlength="100" required'),
+        _field(lang, "capacity", "wiz.f_capacity", type_="number",
+               extra='inputmode="numeric" min="1" max="5000" step="1" required'),
+        _field(lang, "company_tax_id", "wiz.f_tax", hint_key="wiz.f_tax_hint",
+               extra='autocapitalize="characters" maxlength="32" required'),
+    ])
+    s4 = "".join([
+        _field(lang, "title", "wiz.f_title", extra='maxlength="200" required'),
+        _field(lang, "starts_at", "wiz.f_when", type_="datetime-local", extra="required"),
+        _field(lang, "ev_capacity", "wiz.f_count", type_="number",
+               extra='inputmode="numeric" min="1" max="5000" step="1" required'),
+        _field(lang, "price", "wiz.f_price", hint_key="wiz.f_price_hint", extra='inputmode="decimal" value="30" required'),
+    ])
+    body = f"""
+<h1>{L(lang, 'wiz.title')}</h1>
+<div id="wizard" data-free-events="{pricing.FREE_EVENTS}" data-free-max="{pricing.FREE_EVENT_MAX_TICKETS}">
+<ol class="steps" aria-label="{L(lang, 'wiz.progress')}">{steps}</ol>
+
+<section id="keybox" class="card note" hidden aria-labelledby="keybox-h">
+  <h2 id="keybox-h">{L(lang, 'wiz.key_h')}</h2>
+  <p>{L(lang, 'wiz.key_p')}</p>
+  <p><output id="keyval" class="mono"></output></p>
+  <button type="button" class="btn" id="keycopy">{L(lang, 'common.copy')}</button>
+</section>
+
+<section id="step1" class="card" data-step="1" aria-labelledby="s1-h">
+  <h2 id="s1-h" tabindex="-1">{L(lang, 'wiz.s1_h')}</h2>
+  <p class="muted">{L(lang, 'wiz.s1_p')}</p>
+  <form id="f-profile" novalidate>
+    {s1}
+    <p class="error" id="err1" role="alert"></p>
+    <button class="btn primary big" type="submit">{L(lang, 'wiz.next')}</button>
+  </form>
+  <details class="resume">
+    <summary>{L(lang, 'wiz.have_key')}</summary>
+    <form id="f-key" novalidate>
+      {_field(lang, 'existing_key', 'dash.key_l', type_='password', extra='autocomplete="off" maxlength="256"')}
+      <button class="btn" type="submit">{L(lang, 'wiz.use_key')}</button>
+    </form>
+  </details>
+</section>
+
+<section id="step2" class="card" data-step="2" aria-labelledby="s2-h" hidden>
+  <h2 id="s2-h" tabindex="-1">{L(lang, 'wiz.s2_h')}</h2>
+  <form id="f-payout" novalidate>
+    {_field(lang, 'iban', 'wiz.f_iban', hint_key='wiz.f_iban_hint', extra='autocapitalize="characters" autocomplete="off" maxlength="42" required')}
+    <p class="error" id="err2" role="alert"></p>
+    <button class="btn primary big" type="submit">{L(lang, 'wiz.next')}</button>
+  </form>
+</section>
+
+<dialog id="welcome" aria-labelledby="welcome-h">
+  <h2 id="welcome-h">{L(lang, 'wiz.welcome_h')}</h2>
+  <p>{L(lang, 'wiz.welcome_p', n=pricing.FREE_EVENTS, m=pricing.FREE_EVENT_MAX_TICKETS)}</p>
+  <button type="button" class="btn primary big" id="welcome-ok">{L(lang, 'wiz.welcome_btn')}</button>
+</dialog>
+
+<section id="step4" class="card" data-step="4" aria-labelledby="s4-h" hidden>
+  <h2 id="s4-h" tabindex="-1">{L(lang, 'wiz.s4')}</h2>
+  <form id="f-event" novalidate>
+    {s4}
+    <div class="field check">
+      <input id="private" name="private" type="checkbox" aria-describedby="private-hint">
+      <label for="private">{L(lang, 'wiz.f_private')}</label>
+      <p class="hint" id="private-hint">{L(lang, 'wiz.f_private_hint')}</p>
+    </div>
+    <p class="error" id="err4" role="alert"></p>
+    <button class="btn primary big" type="submit">{L(lang, 'wiz.publish')}</button>
+  </form>
+</section>
+
+<section id="done" class="card note" hidden aria-labelledby="done-h">
+  <h2 id="done-h" tabindex="-1">{L(lang, 'wiz.done_h')}</h2>
+  <p>{L(lang, 'wiz.done_p')}</p>
+  <p id="done-cap" class="muted" hidden></p>
+  <p><a id="done-event" class="btn" href="/">{L(lang, 'wiz.done_event')}</a></p>
+  <div id="done-invite" hidden>
+    <label for="invite-url">{L(lang, 'wiz.done_invite')}</label>
+    <input id="invite-url" type="text" readonly>
+    <button type="button" class="btn" id="invite-copy">{L(lang, 'common.copy')}</button>
+  </div>
+  <p><a id="done-door" class="btn" href="/dashboard">{L(lang, 'wiz.done_door')}</a>
+     <a class="btn primary" href="/dashboard">{L(lang, 'wiz.done_dash')}</a></p>
+</section>
+</div>
+"""
+    return layout(lang, tr(lang, "wiz.title"), body, scripts=("start.js",), noindex=True, page="start")
+
+
+# --------------------------------------------------------------------------- public event page
+
+def _seat_price_text(lang: str, prices: dict) -> str:
+    """Price line of a seated event: one price, 'from X' when seat types differ, 'Free' when all are free."""
+    lo, hi = min(prices.values(), default=0), max(prices.values(), default=0)
+    if hi == 0:
+        return L(lang, "common.free")
+    return esc(money(lo, lang)) if lo == hi else L(lang, "seat.price_from", price=money(lo, lang))
+
+
+def _seat_picker(lang: str, ev: dict, seating: dict) -> str:
+    """Server part of the seat picker; kronvenue/web/static/seatmap.js draws the map into #seatmap."""
+    tools = "".join(
+        f'<button type="button" class="btn small" id="sp-zoom-{k}" aria-label="{L(lang, key)}">{sym}</button>'
+        for k, key, sym in (("out", "seat.zoom_out", "&minus;"), ("fit", "seat.zoom_fit", "&#9635;"),
+                            ("in", "seat.zoom_in", "+")))
+    return f"""
+  <section class="card seatpicker" id="seatpicker" aria-labelledby="sp-h" data-seats-url="{esc(seating['seats_url'])}" data-quote-url="{esc(seating['quote_url'])}">
+    <h2 id="sp-h">{L(lang, 'seat.pick_h')}</h2>
+    <p class="hint" id="sp-help">{L(lang, 'seat.pick_help')}</p>
+    <noscript><p class="error">{L(lang, 'seat.noscript')}</p></noscript>
+    <ul class="sp-legend" id="sp-legend" aria-label="{L(lang, 'seat.legend')}"></ul>
+    <div class="sp-tools" role="group">{tools}</div>
+    <div class="sp-scroll" id="sp-scroll"><div id="seatmap" class="sp-map"></div></div>
+    <p class="msg" id="sp-status" role="status" aria-live="polite">{L(lang, 'seat.js_loading')}</p>
+    <h3 id="sp-sel-h">{L(lang, 'seat.selected_h')}</h3>
+    <ul class="sp-selected" id="sp-selected" aria-labelledby="sp-sel-h"><li class="muted">{L(lang, 'seat.selected_none')}</li></ul>
+  </section>"""
+
+
+def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, seating: dict | None = None) -> str:
+    """`ev` is the API's public event view. `on_sale_reason` is '' when tickets can be bought,
+    else 'sold_out' or 'ended'. `seating` is set for an event with a seat layout (ext_seating): the quantity
+    stepper is replaced by the seat picker and the price comes from the chosen seats, not from `ev['quotes']`."""
+    seated = seating is not None
+    quotes = ev.get("quotes") or []
+    max_qty = max(1, min(10, int(ev["remaining"])))
+    q1 = quotes[0] if quotes else {"subtotal_bani": 0, "buyer_fee_bani": 0, "total_bani": 0}
+    free = ev["price_bani"] == 0 and not seated
+    v = ev.get("venue") or {}
+    place = ", ".join(x for x in (v.get("name"), v.get("address"), v.get("city")) if x)
+    price_txt = (_seat_price_text(lang, seating["prices"]) if seated
+                 else L(lang, "common.free") if free else esc(money(ev["price_bani"], lang)))
+    badge = f'<span class="badge">{L(lang, "event.private_badge")}</span>' if ev["visibility"] == "private" else ""
+    qdata = esc(json.dumps([[q["subtotal_bani"], q["buyer_fee_bani"], q["total_bani"]] for q in quotes]))
+    if on_sale_reason:
+        key = "event.sold_out" if on_sale_reason == "sold_out" else "event.ended"
+        buy = f'<p class="note card" role="status">{L(lang, key)}</p>'
+    else:
+        withdraw = (f'<div class="card note" id="withdraw"><h3>{L(lang, "event.withdraw_h")}</h3>'
+                    f'<p>{L(lang, "event.withdraw_p")}</p>'
+                    f'<div class="field check" id="ack-wrap"><input id="ack" type="checkbox">'
+                    f'<label for="ack">{L(lang, "event.withdraw_ack")}</label></div>'
+                    f'<p class="msg" id="ack-msg" role="status"></p></div>')
+        sum_what = (f'<span id="sum-qty">0</span>' if seated
+                    else f'<span id="sum-qty">1</span> &times; {price_txt}')
+        sum_block = "" if free else f"""
+  <div class="card sum-card" aria-labelledby="sum-h">
+    <h3 id="sum-h">{L(lang, 'event.sum_h')}</h3>
+    <dl class="sum" aria-live="polite">
+      <div><dt>{L(lang, 'event.sum_tickets')} ({sum_what})</dt><dd id="sum-sub">{esc(money(q1['subtotal_bani'], lang))}</dd></div>
+      <div><dt>{L(lang, 'event.sum_fee')}</dt><dd id="sum-fee">{esc(money(q1['buyer_fee_bani'], lang))}</dd></div>
+      <div class="total"><dt>{L(lang, 'event.sum_total')}</dt><dd id="sum-total">{esc(money(q1['total_bani'], lang))}</dd></div>
+    </dl>
+    <p class="hint">{L(lang, 'event.sum_incl')}</p>
+  </div>"""
+        label = (L(lang, "seat.pick_h") if seated else L(lang, "event.buy_free") if free
+                 else L(lang, "event.buy_total", total=money(q1["total_bani"], lang)))
+        if seated:  # the chosen seats are the quantity: seatmap.js keeps this hidden field equal to their number
+            qty_field = (f'{_seat_picker(lang, ev, seating)}\n'
+                         f'  <input id="qty" name="qty" type="hidden" value="0">\n'
+                         f'  <p class="msg" id="qty-msg" role="status"></p>')
+        else:
+            qty_field = f"""<div class="field">
+    <label for="qty" id="qty-label">{L(lang, 'event.qty')}</label>
+    <div class="qty" role="group" aria-labelledby="qty-label">
+      <button type="button" id="qty-minus" class="btn" aria-label="{L(lang, 'event.qty_less')}">&minus;</button>
+      <input id="qty" name="qty" type="number" inputmode="numeric" min="1" max="{max_qty}" value="1" aria-describedby="qty-msg">
+      <button type="button" id="qty-plus" class="btn" aria-label="{L(lang, 'event.qty_more')}">+</button>
+    </div>
+    <p class="msg" id="qty-msg" role="status"></p>
+  </div>"""
+        buy = f"""
+<form id="buy" novalidate data-max="{max_qty}" data-free="{1 if free else 0}">
+  {qty_field}
+  {_field(lang, 'email', 'event.email', type_='email', hint_key='event.email_hint', extra='autocomplete="email" maxlength="254" required')}
+  {sum_block}
+  {withdraw}
+  <p class="error" id="buy-err" role="alert"></p>
+  <button class="btn primary big" type="submit" id="buy-btn">{label}</button>
+  <div id="pay-test" class="card note" hidden>
+    <p id="pay-instr"></p>
+    <button type="button" class="btn primary" id="pay-test-btn"></button>
+  </div>
+</form>"""
+    body = f"""
+<article class="event" id="event" data-event-id="{esc(ev['id'])}" data-quotes="{qdata}" data-test-mode="{1 if test_mode else 0}" data-visibility="{esc(ev['visibility'])}">
+  <h1>{esc(ev['title'])} {badge}</h1>
+  <dl class="facts">
+    <div><dt>{L(lang, 'event.when')}</dt><dd>{esc(fmt_when(ev['starts_at'], lang))}</dd></div>
+    <div><dt>{L(lang, 'event.where')}</dt><dd>{esc(place)}</dd></div>
+    <div><dt>{L(lang, 'event.price')}</dt><dd>{price_txt}</dd></div>
+    <div><dt>{L(lang, 'event.left')}</dt><dd>{esc(ev['remaining'])}</dd></div>
+  </dl>
+  {buy}
+</article>
+"""
+    return layout(lang, ev["title"], body, scripts=("seatmap.js", "event.js") if seated else ("event.js",),
+                  noindex=ev["visibility"] == "private", page="event", styles=("seatmap.css",) if seated else ())
+
+
+# --------------------------------------------------------------------------- ticket page
+
+def _seat_text(lang: str, seat: dict) -> str:
+    """'Row E, seat 7' (plus 'VIP' or 'Wheelchair space') for a ticket bound to a seat."""
+    from . import ext_seating  # also registers the seat.* texts; imported here because ext_seating imports pages
+    return ext_seating.seat_text(lang, seat)
+
+
+def ticket_page(lang: str, order: dict, event: dict | None) -> str:
+    ev = event or {}
+    title = ev.get("title", "")
+    when = fmt_when(ev.get("starts_at", ""), lang) if ev.get("starts_at") else ""
+    status = order["status"]
+    head = (f'<p class="muted">{L(lang, "ticket.for")} <strong>{esc(title)}</strong>'
+            f'{(" - " + esc(when)) if when else ""}</p>')
+    if status == "paid":
+        cards = []
+        v = ev.get("venue") or {}
+        place = ", ".join(x for x in (v.get("name"), v.get("city")) if x)
+        # every ticket carries its own event name and date, so one ticket on its own (a screenshot) still says what it is for
+        stub_head = ""
+        if title or when:
+            stub_head = (f'<div class="ticket-head">{date_block(lang, ev.get("starts_at"))}<p class="ticket-event">'
+                         f'<strong>{esc(title)}</strong>{f"<span>{esc(when)}</span>" if when else ""}'
+                         f'{f"<span>{esc(place)}</span>" if place else ""}</p></div>')
+        for i, t in enumerate(order.get("tickets", []), 1):
+            state = ""
+            if t.get("void"):
+                state = f'<span class="badge bad">{L(lang, "ticket.void")}</span>'
+            elif t.get("used_at"):
+                state = f'<span class="badge">{L(lang, "ticket.used")}</span>'
+            seat = (f'<p class="seat-line"><strong>{esc(_seat_text(lang, t["seat"]))}</strong></p>'
+                    if t.get("seat") else "")
+            cards.append(
+                f'<li class="card ticket">{stub_head}<h2>{L(lang, "ticket.one")} {i} {state}</h2>{seat}'
+                f'<div class="qr" data-token="{esc(t["token"])}" role="img" aria-label="{L(lang, "ticket.qr_label", n=i)}"></div>'
+                f'<p class="qr-fail muted" hidden>{L(lang, "ticket.noqr")}</p>'
+                f'<p class="muted">{L(lang, "ticket.code")}</p><code class="code">{esc(t["token"])}</code></li>')
+        if not cards:
+            inner = f'<section class="card"><h2>{L(lang, "ticket.other_h")}</h2></section>'
+        else:
+            inner = (f'<p>{L(lang, "ticket.show")}</p><ul class="tickets">{"".join(cards)}</ul>'
+                     f'<p class="muted">{L(lang, "ticket.save")}</p>')
+    elif status == "pending":
+        inner = (f'<section class="card note" role="status"><h2>{L(lang, "ticket.pending_h")}</h2>'
+                 f'<p>{L(lang, "ticket.pending_p")}</p></section>')
+    elif status == "expired":
+        inner = (f'<section class="card note"><h2>{L(lang, "ticket.expired_h")}</h2><p>{L(lang, "ticket.expired_p")}</p>'
+                 f'<p><a class="btn" href="/e/{esc(order["event_id"])}">{L(lang, "ticket.event_page")}</a></p></section>')
+    else:
+        inner = f'<section class="card"><h2>{L(lang, "ticket.other_h")}</h2></section>'
+    body = (f'<div id="ticketpage" data-order-id="{esc(order["id"])}" data-status="{esc(status)}">'
+            f'<h1>{L(lang, "ticket.h")}</h1>{head}{inner}</div>')
+    seated = any(t.get("seat") for t in order.get("tickets", []))
+    return layout(lang, tr(lang, "ticket.h"), body, scripts=("ticket.js",),
+                  ext_scripts=(QR_LIB_URL,) if status == "paid" else (), noindex=True, page="ticket",
+                  styles=("seatmap.css",) if seated else ())
+
+
+# --------------------------------------------------------------------------- dashboard + door code
+
+def dashboard_page(lang: str) -> str:
+    body = f"""
+<h1>{L(lang, 'dash.h')}</h1>
+<section id="login" class="card" aria-labelledby="dl-h">
+  <h2 id="dl-h">{L(lang, 'dash.key_h')}</h2>
+  <p class="muted">{L(lang, 'dash.key_p')}</p>
+  <form id="f-login" novalidate>
+    {_field(lang, 'key', 'dash.key_l', type_='password', extra='autocomplete="off" maxlength="256" required')}
+    <p class="error" id="login-err" role="alert"></p>
+    <button class="btn primary" type="submit">{L(lang, 'dash.key_btn')}</button>
+  </form>
+</section>
+<div id="board" hidden>
+  <p class="right"><button class="btn small" type="button" id="logout">{L(lang, 'dash.logout')}</button></p>
+  <div class="grid3" id="totals"></div>
+  <h2>{L(lang, 'dash.events')}</h2>
+  <p id="none" class="muted" hidden>{L(lang, 'dash.none')} <a href="/start">{L(lang, 'dash.new')}</a></p>
+  <ul class="list" id="events"></ul>
+</div>
+<p class="error" id="board-err" role="alert"></p>
+"""
+    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js",), noindex=True, page="dashboard")
+
+
+def doorcode_page(lang: str, event_id: str) -> str:
+    body = f"""
+<div id="door" data-event-id="{esc(event_id)}">
+<h1>{L(lang, 'door.h')}</h1>
+<p>{L(lang, 'door.p')}</p>
+<section id="login" class="card" hidden aria-labelledby="dl-h">
+  <h2 id="dl-h">{L(lang, 'dash.key_h')}</h2>
+  <form id="f-login" novalidate>
+    {_field(lang, 'key', 'dash.key_l', type_='password', extra='autocomplete="off" maxlength="256" required')}
+    <button class="btn primary" type="submit">{L(lang, 'dash.key_btn')}</button>
+  </form>
+</section>
+<section id="panel" class="card">
+  <button class="btn primary big" type="button" id="gen">{L(lang, 'door.btn')}</button>
+  <div id="result" hidden>
+    <p class="muted">{L(lang, 'door.once')}</p>
+    <output id="code" class="bigcode mono" aria-live="assertive"></output>
+  </div>
+  <p class="error" id="door-err" role="alert"></p>
+</section>
+<p><a class="btn" href="/scan/">{L(lang, 'door.scan')}</a> <a class="btn" href="/dashboard">{L(lang, 'door.back')}</a></p>
+</div>
+"""
+    return layout(lang, tr(lang, "door.h"), body, scripts=("doorcode.js",), noindex=True, page="door")
+
+
+# --------------------------------------------------------------------------- email (never sent)
+
+def render_email(lang: str, order: dict, event: dict | None, base_url: str) -> tuple[str, str, str]:
+    """(subject, plain text, HTML with inline CSS). The QR itself is only a link plus the text code."""
+    lang = lang if lang in ("ro", "en") else "ro"
+    ev = event or {}
+    title = str(ev.get("title") or "KronVenue")
+    when = fmt_when(ev.get("starts_at", ""), lang) if ev.get("starts_at") else ""
+    url = f"{base_url.rstrip('/')}/t/{order['id']}"
+    codes = [t["token"] for t in order.get("tickets", [])]
+    total = tr(lang, "common.free") if not order.get("total_bani") else money(order["total_bani"], lang)
+    qty = order.get("qty", len(codes))
+    seats = [_seat_text(lang, t["seat"]) for t in order.get("tickets", []) if t.get("seat")]  # reserved seating only
+    seats_label = f"{tr(lang, 'seat.email_seats')}: {'; '.join(seats)}" if seats else ""
+    seats_html = (f'<p style="margin:0 0 4px;font-size:15px"><strong>{esc(seats_label)}</strong></p>\n'
+                  if seats else "")
+    # Header values may not hold any line separator (CR, LF, VT, FF, NEL, U+2028/9) or control character.
+    subject_title = re.sub(r"[\x00-\x1f\x7f-\x9f  ]+", " ", title).strip() or "KronVenue"
+    subject = tr(lang, "email.subject", title=subject_title)
+    text = "\n".join([
+        tr(lang, "email.hello"), "", f"{tr(lang, 'email.intro')} {title}.",
+        f"{tr(lang, 'email.when')}: {when}" if when else "",
+        f"{tr(lang, 'email.qty')}: {qty}", *([seats_label] if seats else []), f"{tr(lang, 'email.total')}: {total}", "",
+        f"{tr(lang, 'email.link')}:", url, "", f"{tr(lang, 'email.codes')}:", *codes, "",
+        tr(lang, "email.foot"), ""])
+    code_rows = "".join(
+        f'<tr><td style="padding:6px 0;font-family:Consolas,Menlo,monospace;font-size:13px;word-break:break-all;color:#1e252b">{esc(c)}</td></tr>'
+        for c in codes)
+    htm = f"""<!doctype html>
+<html lang="{esc(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
+<body style="margin:0;padding:0;background:#f2f5f6;font-family:Arial,Helvetica,sans-serif;color:#1e252b">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f5f6"><tr><td align="center" style="padding:16px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;overflow:hidden">
+<tr><td style="background:#1e252b;padding:16px 20px;color:#00f5ad;font-size:20px;font-weight:bold">KronVenue</td></tr>
+<tr><td style="padding:20px">
+<p style="margin:0 0 12px;font-size:16px">{L(lang, 'email.hello')}</p>
+<p style="margin:0 0 12px;font-size:16px">{L(lang, 'email.intro')} <strong>{esc(title)}</strong>.</p>
+<p style="margin:0 0 4px;font-size:15px">{L(lang, 'email.when')}: {esc(when)}</p>
+<p style="margin:0 0 4px;font-size:15px">{L(lang, 'email.qty')}: {esc(qty)}</p>
+{seats_html}<p style="margin:0 0 16px;font-size:15px">{L(lang, 'email.total')}: {esc(total)}</p>
+<p style="margin:0 0 20px"><a href="{esc(url)}" style="display:inline-block;background:#00f5ad;color:#1e252b;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:6px">{L(lang, 'email.open')}</a></p>
+<p style="margin:0 0 6px;font-size:14px;color:#4a5760">{L(lang, 'email.codes')}</p>
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{code_rows}</table>
+<p style="margin:16px 0 0;font-size:13px;color:#4a5760">{L(lang, 'email.foot')}</p>
+</td></tr></table></td></tr></table></body></html>
+"""
+    return subject, text, htm
+
+
+# --------------------------------------------------------------------------- design-pass strings ("ui." prefix)
+# Registered here, at import time, so the server pages and the browser scripts (via /static/i18n.js) share them.
+_UI_RO = {
+    "ui.theme": "Temă întunecată",
+    "ui.pill_trial": "Perioadă gratuită", "ui.pill_soldout": "Epuizat",
+    "ui.progress": "Vândute {sold} din {cap}",
+    **{f"ui.wd_{i}": d for i, d in enumerate(("Lun", "Mar", "Mie", "Joi", "Vin", "Sâm", "Dum"))},
+    **{f"ui.mon_{i}": m for i, m in enumerate(("ian", "feb", "mar", "apr", "mai", "iun", "iul", "aug", "sep", "oct", "noi", "dec"), 1)},
+}
+_UI_EN = {
+    "ui.theme": "Dark theme",
+    "ui.pill_trial": "Free period", "ui.pill_soldout": "Sold out",
+    "ui.progress": "Sold {sold} of {cap}",
+    **{f"ui.wd_{i}": d for i, d in enumerate(("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"))},
+    **{f"ui.mon_{i}": m for i, m in enumerate(("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1)},
+}
+if "ui.theme" not in i18n.RO:      # a reload of this module must not register twice
+    i18n.register("ui.", _UI_RO, _UI_EN)

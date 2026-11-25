@@ -1,0 +1,12 @@
+.env
+kronvenue-dev.sqlite*
+kronvenue-dev.secret
+kronvenue-outbox/
+__pycache__/
+*.pyc
+*.exe
+*.test
+*.out
+bin/
+node_modules/
+.DS_Store

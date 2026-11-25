@@ -1,0 +1,89 @@
+/* Seat picker (reserved seating) and the seat line on tickets. Loaded only on pages that need it, after app.css.
+   State is never colour alone: sold has a cross, held a clock, selected a tick, VIP a star, wheelchair a pictogram. */
+/* seat colours are tokens on :root like every other colour; dark values live in the same two blocks as app.css
+   (OS preference unless the page forces light, and the explicit [data-theme="dark"] switch). Keep the two blocks identical. */
+:root {
+  --sp-free-fill: #e6f4ee; --sp-free-stroke: #00755a;
+  --sp-sel-fill: #00f5ad;  --sp-sel-stroke: #004d3a; --sp-sel-mark: #12201b;
+  --sp-held-fill: #fff0cc; --sp-held-stroke: #8a5a00;
+  --sp-sold-fill: #d3dce1; --sp-sold-stroke: #66737d; --sp-sold-mark: #4a5760;
+  --sp-vip-fill: #fff4d1;  --sp-vip-stroke: #8a5a00;
+  --sp-wc-stroke: #1a5fd1;
+  --sp-stage-fill: #1e252b; --sp-stage-text: #00f5ad;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --sp-free-fill: #1f3a30; --sp-free-stroke: #00f5ad;
+    --sp-sel-fill: #00f5ad;  --sp-sel-stroke: #ffffff; --sp-sel-mark: #12201b;
+    --sp-held-fill: #3d3418; --sp-held-stroke: #ffcf70;
+    --sp-sold-fill: #2b343b; --sp-sold-stroke: #7d8b95; --sp-sold-mark: #a7b4bc;
+    --sp-vip-fill: #3d3418;  --sp-vip-stroke: #ffcf70;
+    --sp-wc-stroke: #8cc4ff;
+    --sp-stage-fill: #35414b; --sp-stage-text: #00f5ad;
+  }
+}
+:root[data-theme="dark"] {
+  --sp-free-fill: #1f3a30; --sp-free-stroke: #00f5ad;
+  --sp-sel-fill: #00f5ad;  --sp-sel-stroke: #ffffff; --sp-sel-mark: #12201b;
+  --sp-held-fill: #3d3418; --sp-held-stroke: #ffcf70;
+  --sp-sold-fill: #2b343b; --sp-sold-stroke: #7d8b95; --sp-sold-mark: #a7b4bc;
+  --sp-vip-fill: #3d3418;  --sp-vip-stroke: #ffcf70;
+  --sp-wc-stroke: #8cc4ff;
+  --sp-stage-fill: #35414b; --sp-stage-text: #00f5ad;
+}
+.sp-legend { list-style: none; display: flex; flex-wrap: wrap; gap: 6px 18px; padding: 0; margin: 8px 0 12px; font-size: .9rem; }
+.sp-legend li { display: inline-flex; align-items: center; gap: 6px; }
+.sp-sample { flex: none; }
+.sp-tools { display: flex; gap: 8px; margin: 0 0 8px; }
+.sp-tools .btn { min-width: 44px; }
+.sp-scroll {
+  overflow: auto; max-height: 75vh; padding: 8px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px;
+}
+.sp-map { width: max-content; min-width: 100%; }
+.sp-svg { display: block; margin-inline: auto; max-width: none; user-select: none; -webkit-user-select: none; }
+.sp-selected { list-style: none; padding: 0; margin: 0 0 12px; display: grid; gap: 6px; }
+.sp-selected li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+
+/* the room */
+.sp-stage rect { fill: var(--sp-stage-fill); }
+.sp-stage text { fill: var(--sp-stage-text); font: 700 6px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; letter-spacing: .15em; }
+.rowlabel { fill: var(--muted); font: 700 4px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; }
+.sp-svg.compact .num, .sp-svg.compact .rowlabel { display: none; }
+
+/* a seat */
+.sp-seat { outline: none; cursor: pointer; }
+.sp-seat .hit { fill: transparent; }
+.sp-seat .ring { fill: none; stroke: var(--focus); stroke-width: 1.4; display: none; }
+.sp-seat:focus .ring { display: inline; }
+.sp-seat .body { fill: var(--sp-free-fill); stroke: var(--sp-free-stroke); stroke-width: 1.2; }
+.sp-seat.vip .body { fill: var(--sp-vip-fill); stroke: var(--sp-vip-stroke); }
+.sp-seat.wheelchair .body { stroke: var(--sp-wc-stroke); }
+.sp-seat.held { cursor: not-allowed; }
+.sp-seat.held .body { fill: var(--sp-held-fill); stroke: var(--sp-held-stroke); stroke-dasharray: 2.2 1.4; }
+.sp-seat.sold { cursor: not-allowed; }
+.sp-seat.sold .body { fill: var(--sp-sold-fill); stroke: var(--sp-sold-stroke); }
+.sp-seat.selected .body { fill: var(--sp-sel-fill); stroke: var(--sp-sel-stroke); stroke-width: 2; stroke-dasharray: none; }
+.sp-seat .num { fill: var(--fg); font: 600 4.2px system-ui, sans-serif; text-anchor: middle; dominant-baseline: central; pointer-events: none; }
+.sp-seat.sold .num, .sp-seat.held .num, .sp-seat.selected .num, .sp-seat.wheelchair.available .num { display: none; }
+
+/* marks: each is shown only in its own state */
+.sp-seat .mark { display: none; fill: none; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.3; pointer-events: none; }
+.sp-seat .mark .fill { fill: currentColor; stroke: none; }
+.sp-seat .mark-vip { display: inline; fill: var(--sp-vip-stroke); stroke: none; }
+.sp-seat:not(.vip) .mark-vip { display: none; }
+.sp-seat.wheelchair.available .mark-wc { display: inline; stroke: var(--sp-wc-stroke); color: var(--sp-wc-stroke); }
+.sp-seat.wheelchair:not(.available) .mark-wcs { display: inline; stroke: var(--sp-wc-stroke); color: var(--sp-wc-stroke); }
+.sp-seat.wheelchair.selected .mark-wcs { stroke: var(--sp-sel-mark); color: var(--sp-sel-mark); }
+.sp-seat.sold .mark-x { display: inline; stroke: var(--sp-sold-mark); stroke-width: 1.6; }
+.sp-seat.held .mark-hold { display: inline; stroke: var(--sp-held-stroke); }
+.sp-seat.selected .mark-check { display: inline; stroke: var(--sp-sel-mark); stroke-width: 2.2; }
+.sp-seat.selected .mark-vip { fill: var(--sp-sel-mark); }
+
+@media (forced-colors: active) {
+  .sp-seat .body { stroke: CanvasText; }
+  .sp-seat.selected .body { fill: Highlight; }
+  .sp-seat.sold .body { fill: GrayText; }
+}
+
+/* the seat on a ticket page */
+.ticket .seat-line { font-size: 1.2rem; margin: 0 0 10px; }

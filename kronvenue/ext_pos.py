@@ -1,0 +1,1216 @@
+"""KronVenue point of sale (extension): tickets, merch and concessions sold on the spot at the door.
+
+Plugged in by kronvenue.api (`App.EXTENSIONS`): `routes(app)` returns the route table. NOT a bar/restaurant POS: no
+tables, tabs or kitchen. The POS never issues fiscal receipts (Romanian cash-register rules are unresolved); every
+receipt says so, in both languages.
+
+Tables (created lazily by `ensure_schema`): pos_items, pos_devices, pos_sessions, pos_sales. All money is integer bani.
+
+Venue manager (header X-Venue-Key)
+  GET/POST   /api/pos/items            GET/PUT/PATCH/DELETE /api/pos/items/{id}   (DELETE = deactivate)
+  GET/POST   /api/pos/devices          POST /api/pos/devices/{id}/code (new code, ends sessions)
+  DELETE     /api/pos/devices/{id}     (revokes the device and its sessions)
+  GET        /api/pos/devices/{id}/shift-report?from=&to=
+  GET        /api/pos/sales?device_id=&status=&from=&to=&limit=&offset=
+  GET        /api/pos/sales/{id}       POST /api/pos/sales/{id}/refund   (refund is venue-authorised only)
+POS staff (header Authorization: Bearer <session>, from a 6-digit device code)
+  POST /api/pos/login {venue_id, device_code}   POST /api/pos/logout   GET /api/pos/catalog   GET /api/pos/shift
+  POST /api/pos/sales {idempotency_key, method: card|cash, tickets: [{event_id, qty}], items: [{item_id, qty}]}
+  GET  /api/pos/sales/{id}  (receipt of a sale of the same venue)
+Page: /pos/ (web/pos/*).
+
+How a sale stays safe
+  1. One transaction decrements item stock with conditional UPDATEs (never below zero) and writes a 'pending' sale.
+  2. Tickets go through the ENGINE (reserve, then confirm_paid with psp_event_id 'pos-<sale id>'), so stock is shared
+     with online sales and the oversell guard is the engine's own. No buyer fee is charged at the door; the
+     commission rules stay the engine's.
+  3. Card: approved through the payment provider (see `_charge_card`). Cash: only with KRONVENUE_POS_CASH=1.
+  4. Any failure undoes everything (hold released, stock restored, pending row dropped). A sale stuck in 'pending'
+     (process died) is undone by the sweeper after STALE_SALE_SECONDS.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import re
+import secrets
+import sqlite3
+import threading
+import uuid
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
+
+from . import api, db, i18n, pages
+from .api import ID_RE, IDEM_RE, ApiError, RateLimiter, Response, html_response, json_response
+from .engine import MAX_QTY as ENGINE_ORDER_MAX  # the engine sells at most this many tickets per order
+from .engine import EngineError
+
+log = logging.getLogger("kronvenue")
+
+POS_DIR = api.WEB_DIR / "pos"
+
+CASH_ENV = "KRONVENUE_POS_CASH"
+SESSION_SECONDS = 12 * 3600
+MAX_FAILURES = 5                 # wrong device codes per venue per window
+FAIL_WINDOW_SECONDS = 600
+STALE_SALE_SECONDS = 900         # a pending sale older than this is undone by the sweeper
+SWEEP_EVERY_SECONDS = 15
+MAX_TICKETS_PER_LINE = 50
+MAX_ITEM_QTY = 99
+MAX_LINES = 30
+MAX_DEVICES = 20                 # active devices per venue
+MAX_ITEMS = 500                  # items per venue
+MAX_PRICE_BANI = 10_000_000
+MAX_STOCK = 1_000_000
+BUYER_DOMAIN = "pos.kronvenue.invalid"   # POS buyers have no email: one unique, undeliverable address per order
+METHODS = ("card", "cash")
+CATEGORIES = ("merch", "concession")
+REPORT_CATEGORIES = ("ticket", "merch", "concession")
+
+# --------------------------------------------------------------------------- texts (Romanian and English)
+
+_RO = {
+    # --- page and login
+    "pos.title": "Casă", "pos.brand": "KronVenue Casă", "pos.skip": "Sari la conținut",
+    "pos.login_h": "Autentificare casă",
+    "pos.login_p": "Introdu codul de 6 cifre al dispozitivului, primit de la managerul locației.",
+    "pos.f_venue": "ID locație", "pos.f_venue_hint": "Se completează singur din linkul primit de la manager.",
+    "pos.f_code": "Cod dispozitiv (6 cifre)", "pos.btn_login": "Intră", "pos.btn_logout": "Ieși",
+    "pos.js_need_both": "Completează ID-ul locației și codul de 6 cifre.",
+    "pos.session_gone": "Sesiunea s-a încheiat. Autentifică-te din nou.",
+    # --- catalog
+    "pos.tabs_aria": "Categorii", "pos.cat_ticket": "Bilete", "pos.cat_merch": "Marfă",
+    "pos.cat_concession": "Gustări și băuturi",
+    "pos.none_tickets": "Nu sunt evenimente cu bilete la vânzare astăzi.",
+    "pos.none_items": "Niciun articol în această categorie.",
+    "pos.left_n": "{n} rămase", "pos.stock_n": "stoc {n}", "pos.sold_out": "Epuizat",
+    "pos.when_at": "ora {time}",
+    # --- cart and payment
+    "pos.cart_h": "Coș", "pos.cart_empty": "Coșul este gol. Atinge un articol sau un eveniment ca să-l adaugi.",
+    "pos.total": "Total", "pos.btn_charge": "Încasează", "pos.btn_clear": "Golește coșul",
+    "pos.qty_less": "Mai puțin: {name}", "pos.qty_more": "Mai mult: {name}",
+    "pos.pay_h": "Plată", "pos.pay_due": "De plătit", "pos.pay_choose": "Alege metoda de plată.",
+    "pos.pay_card": "Card", "pos.pay_cash": "Numerar",
+    "pos.pay_cash_off": "Numerarul este dezactivat: regulile pentru casa de marcat nu sunt rezolvate încă.",
+    "pos.pay_test_note": "Mod test: plata cu cardul este simulată, nu se mută bani.",
+    "pos.pay_no_card": "Plata cu cardul nu este disponibilă pe acest server.",
+    "pos.pay_working": "Se procesează vânzarea...", "pos.btn_back_cart": "Înapoi la coș",
+    # --- receipt
+    "pos.receipt_h": "Confirmare vânzare",
+    "pos.receipt_label": "Nu este bon fiscal / Not a fiscal receipt",
+    "pos.receipt_note": "Nu este bon fiscal. Locația trebuie să emită bonul fiscal cu casa de marcat proprie, "
+                        "acolo unde legea o cere.",
+    "pos.receipt_no": "Nr.", "pos.receipt_when": "Data", "pos.receipt_method": "Plată",
+    "pos.receipt_total": "Total", "pos.receipt_vat": "Din care TVA (articole)",
+    "pos.receipt_tickets_h": "Bilete: arată codul QR la intrare",
+    "pos.receipt_ticket": "Bilet {n}", "pos.receipt_qr": "Cod QR pentru biletul {n}",
+    "pos.receipt_noqr": "Codul QR nu s-a putut afișa. Folosește codul text.",
+    "pos.receipt_refunded": "RAMBURSAT", "pos.receipt_void": "Anulat",
+    "pos.btn_new_sale": "Vânzare nouă", "pos.btn_print": "Tipărește",
+    "pos.method_card": "Card", "pos.method_cash": "Numerar",
+    # --- shift summary
+    "pos.btn_shift": "Tură", "pos.btn_back": "Înapoi",
+    "pos.shift_h": "Sumar tură", "pos.shift_p": "Vânzările de astăzi de pe acest dispozitiv.",
+    "pos.shift_sales": "Vânzări", "pos.shift_total": "Încasat",
+    "pos.shift_by_method": "După metoda de plată", "pos.shift_by_cat": "După categorie",
+    "pos.shift_tickets": "Bilete vândute", "pos.shift_items": "Articole vândute",
+    "pos.shift_refunded": "Rambursate", "pos.shift_recent": "Ultimele vânzări",
+    "pos.shift_none": "Nicio vânzare încă.", "pos.shift_open": "Deschide",
+    # --- API errors
+    "pos.err_login": "Locație sau cod de dispozitiv invalid.",
+    "pos.err_cash_disabled": "Plata în numerar este dezactivată: regulile pentru casa de marcat nu sunt rezolvate "
+                             "încă. Folosește cardul.",
+    "pos.err_card_unavailable": "Plata cu cardul nu este disponibilă pe acest server.",
+    "pos.err_card_declined": "Cardul a fost refuzat. Nu s-a vândut nimic.",
+    "pos.err_empty_cart": "Coșul este gol.", "pos.err_bad_cart": "Coșul trimis nu este valid.",
+    "pos.err_too_many_lines": "Prea multe linii în coș (maxim {n}).",
+    "pos.err_item_unavailable": "Articolul nu mai este disponibil: {name}.",
+    "pos.err_out_of_stock": "Stoc insuficient: {name}.",
+    "pos.err_event_unavailable": "Evenimentul nu este disponibil pentru vânzare la casă.",
+    "pos.err_event_private": "Evenimentele private nu se vând la casă.",
+    "pos.err_event_seated": "Evenimentele cu locuri rezervate nu se vând la casă: {title}.",
+    "pos.err_event_started": "Evenimentul a început deja: {title}.",
+    "pos.err_sold_out": "Nu mai sunt bilete: {title}.",
+    "pos.err_sale_in_progress": "Vânzarea este în curs. Încearcă din nou peste câteva secunde.",
+    "pos.err_idem_reuse": "Cheia vânzării a fost deja folosită cu un alt coș.",
+    "pos.err_nf_item": "Articolul nu există.", "pos.err_nf_device": "Dispozitivul nu există.",
+    "pos.err_nf_sale": "Vânzarea nu există.",
+    "pos.err_not_refundable": "Această vânzare nu poate fi rambursată.",
+    "pos.err_device_limit": "Ai atins limita de {n} dispozitive active.",
+    "pos.err_item_limit": "Ai atins limita de {n} articole.",
+    "pos.err_stock_delta": "Stocul nu poate fi ajustat: articolul nu are stoc urmărit sau stocul ar deveni negativ.",
+    # --- API validation
+    "pos.v_name": "Numele este obligatoriu (maxim {n} de caractere).",
+    "pos.v_device_name": "Numele dispozitivului este obligatoriu (maxim {n} de caractere).",
+    "pos.v_category": "Categoria trebuie să fie merch sau concession.",
+    "pos.v_price": "Prețul trebuie să fie un număr întreg de bani între {lo} și {hi}.",
+    "pos.v_vat": "Cota TVA (în sutimi de procent, 900 = 9%) trebuie să fie un număr întreg între {lo} și {hi}.",
+    "pos.v_stock": "Stocul trebuie să fie un număr întreg între {lo} și {hi}, sau null dacă nu îl urmărești.",
+    "pos.v_stock_delta": "Ajustarea stocului trebuie să fie un număr întreg între {lo} și {hi}.",
+    "pos.v_stock_both": "Trimite fie stock, fie stock_delta, nu pe amândouă.",
+    "pos.v_active": "active trebuie să fie true sau false.",
+    "pos.v_method": "Metoda de plată trebuie să fie card sau cash.",
+    "pos.v_status": "Starea trebuie să fie paid sau refunded.",
+    "pos.v_time": "Data trebuie să fie în format ISO-8601, de exemplu 2030-06-01T00:00:00Z.",
+    "pos.v_range": "Valoarea trebuie să fie un număr întreg între {lo} și {hi}.",
+}
+
+_EN = {
+    "pos.title": "Point of sale", "pos.brand": "KronVenue POS", "pos.skip": "Skip to content",
+    "pos.login_h": "POS login",
+    "pos.login_p": "Enter the 6-digit device code your venue manager gave you.",
+    "pos.f_venue": "Venue ID", "pos.f_venue_hint": "Filled in automatically from the link your manager gave you.",
+    "pos.f_code": "Device code (6 digits)", "pos.btn_login": "Log in", "pos.btn_logout": "Log out",
+    "pos.js_need_both": "Enter the venue ID and the 6-digit code.",
+    "pos.session_gone": "Your session ended. Please log in again.",
+    "pos.tabs_aria": "Categories", "pos.cat_ticket": "Tickets", "pos.cat_merch": "Merch",
+    "pos.cat_concession": "Concessions",
+    "pos.none_tickets": "No events with tickets on sale today.",
+    "pos.none_items": "No items in this category.",
+    "pos.left_n": "{n} left", "pos.stock_n": "stock {n}", "pos.sold_out": "Sold out",
+    "pos.when_at": "at {time}",
+    "pos.cart_h": "Cart", "pos.cart_empty": "The cart is empty. Tap an item or an event to add it.",
+    "pos.total": "Total", "pos.btn_charge": "Charge", "pos.btn_clear": "Clear cart",
+    "pos.qty_less": "Less: {name}", "pos.qty_more": "More: {name}",
+    "pos.pay_h": "Payment", "pos.pay_due": "Amount due", "pos.pay_choose": "Choose the payment method.",
+    "pos.pay_card": "Card", "pos.pay_cash": "Cash",
+    "pos.pay_cash_off": "Cash is turned off: the cash-register rules are not settled yet.",
+    "pos.pay_test_note": "Test mode: card payments are simulated, no money moves.",
+    "pos.pay_no_card": "Card payments are not available on this server.",
+    "pos.pay_working": "Processing the sale...", "pos.btn_back_cart": "Back to cart",
+    "pos.receipt_h": "Sale receipt",
+    "pos.receipt_label": "Not a fiscal receipt / Nu este bon fiscal",
+    "pos.receipt_note": "This is not a fiscal receipt. The venue must issue the fiscal receipt with its own "
+                        "cash register where the law requires it.",
+    "pos.receipt_no": "No.", "pos.receipt_when": "Date", "pos.receipt_method": "Payment",
+    "pos.receipt_total": "Total", "pos.receipt_vat": "Of which VAT (items)",
+    "pos.receipt_tickets_h": "Tickets: show the QR code at the door",
+    "pos.receipt_ticket": "Ticket {n}", "pos.receipt_qr": "QR code for ticket {n}",
+    "pos.receipt_noqr": "The QR code could not be drawn. Use the text code.",
+    "pos.receipt_refunded": "REFUNDED", "pos.receipt_void": "Void",
+    "pos.btn_new_sale": "New sale", "pos.btn_print": "Print",
+    "pos.method_card": "Card", "pos.method_cash": "Cash",
+    "pos.btn_shift": "Shift", "pos.btn_back": "Back",
+    "pos.shift_h": "Shift summary", "pos.shift_p": "Today's sales from this device.",
+    "pos.shift_sales": "Sales", "pos.shift_total": "Collected",
+    "pos.shift_by_method": "By payment method", "pos.shift_by_cat": "By category",
+    "pos.shift_tickets": "Tickets sold", "pos.shift_items": "Items sold",
+    "pos.shift_refunded": "Refunded", "pos.shift_recent": "Latest sales",
+    "pos.shift_none": "No sales yet.", "pos.shift_open": "Open",
+    "pos.err_login": "Invalid venue or device code.",
+    "pos.err_cash_disabled": "Cash payments are turned off: the cash-register rules are not settled yet. "
+                             "Use card.",
+    "pos.err_card_unavailable": "Card payments are not available on this server.",
+    "pos.err_card_declined": "The card was declined. Nothing was sold.",
+    "pos.err_empty_cart": "The cart is empty.", "pos.err_bad_cart": "The cart that was sent is not valid.",
+    "pos.err_too_many_lines": "Too many lines in the cart (max {n}).",
+    "pos.err_item_unavailable": "The item is no longer available: {name}.",
+    "pos.err_out_of_stock": "Not enough stock: {name}.",
+    "pos.err_event_unavailable": "The event is not available for sale at the door.",
+    "pos.err_event_private": "Private events cannot be sold at the door.",
+    "pos.err_event_seated": "Events with reserved seating cannot be sold at the door: {title}.",
+    "pos.err_event_started": "The event has already started: {title}.",
+    "pos.err_sold_out": "No tickets left: {title}.",
+    "pos.err_sale_in_progress": "The sale is still in progress. Try again in a few seconds.",
+    "pos.err_idem_reuse": "That sale key was already used with a different cart.",
+    "pos.err_nf_item": "The item does not exist.", "pos.err_nf_device": "The device does not exist.",
+    "pos.err_nf_sale": "The sale does not exist.",
+    "pos.err_not_refundable": "This sale cannot be refunded.",
+    "pos.err_device_limit": "You reached the limit of {n} active devices.",
+    "pos.err_item_limit": "You reached the limit of {n} items.",
+    "pos.err_stock_delta": "The stock cannot be adjusted: the item has no tracked stock or it would go negative.",
+    "pos.v_name": "The name is required (max {n} characters).",
+    "pos.v_device_name": "The device name is required (max {n} characters).",
+    "pos.v_category": "The category must be merch or concession.",
+    "pos.v_price": "The price must be a whole number of bani between {lo} and {hi}.",
+    "pos.v_vat": "The VAT rate (in hundredths of a percent, 900 = 9%) must be a whole number between {lo} and {hi}.",
+    "pos.v_stock": "Stock must be a whole number between {lo} and {hi}, or null if you do not track it.",
+    "pos.v_stock_delta": "The stock adjustment must be a whole number between {lo} and {hi}.",
+    "pos.v_stock_both": "Send either stock or stock_delta, not both.",
+    "pos.v_active": "active must be true or false.",
+    "pos.v_method": "The payment method must be card or cash.",
+    "pos.v_status": "The status must be paid or refunded.",
+    "pos.v_time": "The date must be ISO-8601, for example 2030-06-01T00:00:00Z.",
+    "pos.v_range": "The value must be a whole number between {lo} and {hi}.",
+}
+
+if "pos.title" not in i18n.RO:  # import-time registration; guarded so a reload cannot raise
+    i18n.register("pos.", _RO, _EN)
+
+
+# --------------------------------------------------------------------------- schema
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS pos_items (
+  id           TEXT PRIMARY KEY,
+  venue_id     TEXT NOT NULL REFERENCES venues(id),
+  name         TEXT NOT NULL,
+  category     TEXT NOT NULL CHECK (category IN ('merch','concession')),
+  price_bani   INTEGER NOT NULL CHECK (price_bani >= 0),
+  vat_rate_bps INTEGER NOT NULL CHECK (vat_rate_bps BETWEEN 0 AND 10000),
+  stock        INTEGER CHECK (stock IS NULL OR stock >= 0),
+  active       INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+  created_at   TEXT NOT NULL,
+  updated_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pos_items_venue ON pos_items (venue_id, active, category, name);
+
+CREATE TABLE IF NOT EXISTS pos_devices (
+  id            TEXT PRIMARY KEY,
+  venue_id      TEXT NOT NULL REFERENCES venues(id),
+  name          TEXT NOT NULL,
+  code_hash     TEXT NOT NULL,
+  active        INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+  created_at    TEXT NOT NULL,
+  last_login_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pos_devices_code ON pos_devices (venue_id, code_hash) WHERE active = 1;
+CREATE INDEX IF NOT EXISTS pos_devices_venue ON pos_devices (venue_id);
+
+CREATE TABLE IF NOT EXISTS pos_sessions (
+  token_hash TEXT PRIMARY KEY,
+  device_id  TEXT NOT NULL REFERENCES pos_devices(id),
+  venue_id   TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  expires_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS pos_sessions_device ON pos_sessions (device_id);
+
+CREATE TABLE IF NOT EXISTS pos_sales (
+  id              TEXT PRIMARY KEY,
+  venue_id        TEXT NOT NULL REFERENCES venues(id),
+  device_id       TEXT NOT NULL REFERENCES pos_devices(id),
+  idempotency_key TEXT NOT NULL,
+  cart_sig        TEXT NOT NULL,
+  lines           TEXT NOT NULL,
+  subtotal_bani   INTEGER NOT NULL CHECK (subtotal_bani >= 0),
+  method          TEXT NOT NULL CHECK (method IN ('card','cash')),
+  status          TEXT NOT NULL CHECK (status IN ('pending','paid','refunded')),
+  payment_ref     TEXT,
+  created_at      TEXT NOT NULL,
+  paid_at         TEXT,
+  refunded_at     TEXT,
+  UNIQUE (device_id, idempotency_key)
+);
+CREATE INDEX IF NOT EXISTS pos_sales_venue ON pos_sales (venue_id, created_at);
+CREATE INDEX IF NOT EXISTS pos_sales_device ON pos_sales (device_id, created_at);
+"""
+
+
+def ensure_schema(conn: sqlite3.Connection) -> None:
+    """Create the POS tables if they do not exist (idempotent, safe to call on every start)."""
+    conn.executescript(SCHEMA)
+
+
+# --------------------------------------------------------------------------- small helpers
+
+_CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f  ]+")
+
+
+def _iso(dt: datetime) -> str:
+    return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def _sha256(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def _same(a: str | None, b: str | None) -> bool:
+    return a is not None and b is not None and hmac.compare_digest(a.encode(), b.encode())
+
+
+def _round_div(n: int, d: int) -> int:
+    return (n + d // 2) // d
+
+
+def _vat_included(gross_bani: int, rate_bps: int) -> int:
+    """VAT contained in a price that already includes it."""
+    return _round_div(gross_bani * rate_bps, 10_000 + rate_bps)
+
+
+def _need_text(value, key: str, n: int) -> str:
+    if not isinstance(value, str):
+        raise ApiError(400, "bad_input", key, n=n)
+    text = " ".join(_CTRL_RE.sub(" ", value).split())
+    if not text or len(text) > n:
+        raise ApiError(400, "bad_input", key, n=n)
+    return text
+
+
+def _need_int(value, key: str, lo: int, hi: int) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not lo <= value <= hi:
+        raise ApiError(400, "bad_input", key, lo=lo, hi=hi)
+    return value
+
+
+def _need_id(value, key: str = "pos.err_nf_sale") -> str:
+    if not isinstance(value, str) or not ID_RE.match(value):
+        raise ApiError(404, "not_found", key)
+    return value
+
+
+def _day_bounds(now: datetime, days: int = 1) -> tuple[datetime, datetime]:
+    """[start, end) in UTC of `days` Romanian local day(s) that begin with the one containing `now`."""
+    local = pages.ro_local(now)
+    start_local = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    return now - (local - start_local), now + (start_local + timedelta(days=days) - local)
+
+
+def _parse_ts(value, key: str = "pos.v_time") -> datetime:
+    try:
+        dt = datetime.fromisoformat(value.strip())
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc)
+    except (ValueError, OverflowError, AttributeError):
+        raise ApiError(400, "bad_input", key) from None
+
+
+# --------------------------------------------------------------------------- the extension
+
+class Pos:
+    def __init__(self, app):
+        self.app = app
+        self.engine = app.engine
+        self._local = threading.local()
+        self._schema_lock = threading.Lock()
+        self._schema_ready = False
+        self._login_rl = RateLimiter(MAX_FAILURES, FAIL_WINDOW_SECONDS, clock=self.engine.clock)
+        self._sweep_lock = threading.Lock()
+        self._last_sweep: float | None = None
+        self._code_key: bytes | None = None
+
+    # ------------------------------------------------------------------ plumbing
+    def conn(self) -> sqlite3.Connection:
+        c = getattr(self._local, "conn", None)
+        if c is None:
+            c = db.connect(self.engine.db_path)
+            self._local.conn = c
+        if not self._schema_ready:
+            with self._schema_lock:
+                if not self._schema_ready:
+                    ensure_schema(c)
+                    self._schema_ready = True
+        return c
+
+    def close(self) -> None:
+        """Close this thread's connection (tests; other threads' connections close when the thread ends)."""
+        c = getattr(self._local, "conn", None)
+        if c is not None:
+            c.close()
+            self._local.conn = None
+
+    @contextmanager
+    def tx(self):
+        c = self.conn()
+        c.execute("BEGIN IMMEDIATE")
+        try:
+            yield c
+        except BaseException:
+            c.execute("ROLLBACK")
+            raise
+        else:
+            c.execute("COMMIT")
+
+    def now(self) -> datetime:
+        return self.app.now()
+
+    def now_s(self) -> str:
+        return _iso(self.now())
+
+    def cash_enabled(self) -> bool:
+        return str(self.app.env.get(CASH_ENV, "")).strip() == "1"
+
+    def code_hash(self, venue_id: str, code: str) -> str:
+        """Keyed hash of a device code (10^6 codes: a bare hash would be brute-forceable from a leaked database).
+        Same idea as the engine's door-code hash: the key derives from the master secret, which is not in the DB."""
+        if self._code_key is None:
+            master = getattr(self.engine, "_master", None)
+            if not isinstance(master, (bytes, bytearray)):
+                raise RuntimeError("the engine has no master secret")
+            self._code_key = hmac.new(bytes(master), b"kronvenue/pos-device-code/v1", hashlib.sha256).digest()
+        return hmac.new(self._code_key, f"{venue_id}/{code}".encode(), hashlib.sha256).hexdigest()
+
+    # ------------------------------------------------------------------ auth
+    def venue(self, req) -> str:
+        return self.app.venue_id(req)
+
+    def staff(self, req) -> dict:
+        self.app.rl["auth_fail"].check(req.ip)
+        auth = req.headers.get("authorization", "")
+        token = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        sess = self._session(token) if token else None
+        if sess is None:
+            if token:
+                self.app.rl["auth_fail"].add(req.ip)
+            raise ApiError(401, "unauthorized", "api.session")
+        return sess
+
+    def _session(self, token: str) -> dict | None:
+        if not token or len(token) > 256:
+            return None
+        h = _sha256(token)
+        row = self.conn().execute(
+            "SELECT s.token_hash, s.device_id, s.venue_id, s.expires_at, d.name, d.active FROM pos_sessions s "
+            "JOIN pos_devices d ON d.id = s.device_id WHERE s.token_hash = ?", (h,)).fetchone()
+        if row is None or not _same(row["token_hash"], h) or row["expires_at"] <= self.now_s() or not row["active"]:
+            return None
+        return {"device_id": row["device_id"], "venue_id": row["venue_id"], "device_name": row["name"],
+                "token_hash": h}
+
+    # ------------------------------------------------------------------ pages
+    def pos_redirect(self, req):
+        return Response(301, b"", "text/plain; charset=utf-8", [("Location", "/pos/")])
+
+    def pos_file(self, req, rel):
+        rel = rel or "index.html"
+        if rel == "index.html":
+            return self._render_index(req)
+        return self.app._serve(req, POS_DIR, rel, cache="no-cache")
+
+    def _render_index(self, req) -> Response:
+        path = POS_DIR / "index.html"
+        try:
+            template = path.read_text(encoding="utf-8")
+        except OSError:
+            raise ApiError(404, "not_found", "api.not_found") from None
+        lang = req.lang
+        other = "en" if lang == "ro" else "ro"
+
+        def fill(m):
+            key = m.group(1)
+            if key == "lang":
+                return pages.esc(lang)
+            if key == "other":
+                return pages.esc(other)
+            return pages.esc(i18n.tr(lang, key))
+
+        resp = html_response(re.sub(r"\{\{([A-Za-z0-9_.]+)\}\}", fill, template))
+        resp.set("Cache-Control", "no-store")
+        resp.set("X-Robots-Tag", "noindex, nofollow")
+        return resp
+
+    # ------------------------------------------------------------------ views
+    @staticmethod
+    def item_view(row) -> dict:
+        return {"id": row["id"], "name": row["name"], "category": row["category"], "price_bani": row["price_bani"],
+                "vat_rate_bps": row["vat_rate_bps"], "stock": row["stock"], "active": bool(row["active"]),
+                "created_at": row["created_at"], "updated_at": row["updated_at"]}
+
+    @staticmethod
+    def device_view(row) -> dict:
+        return {"id": row["id"], "name": row["name"], "active": bool(row["active"]),
+                "created_at": row["created_at"], "last_login_at": row["last_login_at"]}
+
+    @staticmethod
+    def sale_view(row, *, manager: bool = False) -> dict:
+        out = {"id": row["id"], "number": row["id"][:8].upper(), "device_id": row["device_id"],
+               "method": row["method"], "status": row["status"], "subtotal_bani": row["subtotal_bani"],
+               "total_bani": row["subtotal_bani"], "created_at": row["created_at"], "paid_at": row["paid_at"],
+               "refunded_at": row["refunded_at"], "lines": json.loads(row["lines"])}
+        if manager:
+            out["payment_ref"] = row["payment_ref"]
+        return out
+
+    def receipt(self, row, lang: str) -> dict:
+        sale = self.sale_view(row)
+        venue = self.engine.get_venue(row["venue_id"])
+        tickets, vat = [], {}
+        for ln in sale["lines"]:
+            if ln["type"] == "item" and ln.get("vat_bani") is not None:
+                g = vat.setdefault(ln["vat_rate_bps"], {"vat_rate_bps": ln["vat_rate_bps"], "gross_bani": 0, "vat_bani": 0})
+                g["gross_bani"] += ln["total_bani"]
+                g["vat_bani"] += ln["vat_bani"]
+            if ln["type"] != "ticket":
+                continue
+            for o in ln.get("orders", []):
+                try:
+                    order = self.engine.get_order(o["order_id"])
+                except EngineError:
+                    continue
+                for t in order.get("tickets", []):  # only a paid order lists tickets: a refunded one lists none
+                    tickets.append({"ticket_id": t["id"], "event_id": ln["event_id"], "title": ln["title"],
+                                    "token": t["token"], "void": t["void"]})
+        return {"number": sale["number"], "sale_id": sale["id"], "status": sale["status"], "method": sale["method"],
+                "issued_at": sale["paid_at"] or sale["created_at"], "refunded_at": sale["refunded_at"],
+                "venue": {"name": venue.get("name"), "address": venue.get("address"), "city": venue.get("city"),
+                          "company_tax_id": venue.get("company_tax_id")},
+                "lines": sale["lines"], "total_bani": sale["total_bani"],
+                "vat": sorted(vat.values(), key=lambda g: g["vat_rate_bps"]), "tickets": tickets,
+                "fiscal": False, "label": i18n.tr(lang, "pos.receipt_label"), "note": i18n.tr(lang, "pos.receipt_note")}
+
+    def sale_response(self, row, lang: str, status: int = 200, *, manager: bool = False) -> Response:
+        return json_response({"sale": self.sale_view(row, manager=manager), "receipt": self.receipt(row, lang)}, status)
+
+    # ------------------------------------------------------------------ manager: items
+    def _item_row(self, c, item_id: str, venue_id: str):
+        _need_id(item_id, "pos.err_nf_item")
+        row = c.execute("SELECT * FROM pos_items WHERE id = ? AND venue_id = ?", (item_id, venue_id)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "pos.err_nf_item")
+        return row
+
+    @staticmethod
+    def _stock_value(value):
+        if value is None:
+            return None
+        return _need_int(value, "pos.v_stock", 0, MAX_STOCK)
+
+    @staticmethod
+    def _bool(value) -> int:
+        if not isinstance(value, bool):
+            raise ApiError(400, "bad_input", "pos.v_active")
+        return 1 if value else 0
+
+    def api_items_list(self, req):
+        vid = self.venue(req)
+        sql, params = "SELECT * FROM pos_items WHERE venue_id = ?", [vid]
+        cat = req.query.get("category")
+        if cat is not None:
+            if cat not in CATEGORIES:
+                raise ApiError(400, "bad_input", "pos.v_category")
+            sql += " AND category = ?"
+            params.append(cat)
+        if req.query.get("active") in ("0", "1"):
+            sql += " AND active = ?"
+            params.append(int(req.query["active"]))
+        rows = self.conn().execute(sql + " ORDER BY category, name, id", params).fetchall()
+        return json_response({"items": [self.item_view(r) for r in rows]})
+
+    def api_item_create(self, req):
+        vid = self.venue(req)
+        b = req.json()
+        name = _need_text(b.get("name"), "pos.v_name", 80)
+        category = b.get("category")
+        if category not in CATEGORIES:
+            raise ApiError(400, "bad_input", "pos.v_category")
+        price = _need_int(b.get("price_bani"), "pos.v_price", 0, MAX_PRICE_BANI)
+        vat = _need_int(b.get("vat_rate_bps"), "pos.v_vat", 0, 10_000)
+        stock = self._stock_value(b.get("stock"))
+        active = self._bool(b["active"]) if "active" in b else 1
+        now = self.now_s()
+        item_id = str(uuid.uuid4())
+        with self.tx() as c:
+            if c.execute("SELECT COUNT(*) FROM pos_items WHERE venue_id = ?", (vid,)).fetchone()[0] >= MAX_ITEMS:
+                raise ApiError(409, "bad_input", "pos.err_item_limit", n=MAX_ITEMS)
+            c.execute("INSERT INTO pos_items (id, venue_id, name, category, price_bani, vat_rate_bps, stock, active, "
+                      "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                      (item_id, vid, name, category, price, vat, stock, active, now, now))
+            row = c.execute("SELECT * FROM pos_items WHERE id = ?", (item_id,)).fetchone()
+        return json_response(self.item_view(row), 201)
+
+    def api_item_get(self, req, item_id):
+        vid = self.venue(req)
+        return json_response(self.item_view(self._item_row(self.conn(), item_id, vid)))
+
+    def api_item_update(self, req, item_id):
+        vid = self.venue(req)
+        _need_id(item_id, "pos.err_nf_item")
+        b = req.json()
+        if "stock" in b and "stock_delta" in b:
+            raise ApiError(400, "bad_input", "pos.v_stock_both")
+        sets: list[str] = []   # fixed column fragments only; every value goes through a ? parameter
+        params: list = []
+        if "name" in b:
+            sets.append("name = ?")
+            params.append(_need_text(b["name"], "pos.v_name", 80))
+        if "category" in b:
+            if b["category"] not in CATEGORIES:
+                raise ApiError(400, "bad_input", "pos.v_category")
+            sets.append("category = ?")
+            params.append(b["category"])
+        if "price_bani" in b:
+            sets.append("price_bani = ?")
+            params.append(_need_int(b["price_bani"], "pos.v_price", 0, MAX_PRICE_BANI))
+        if "vat_rate_bps" in b:
+            sets.append("vat_rate_bps = ?")
+            params.append(_need_int(b["vat_rate_bps"], "pos.v_vat", 0, 10_000))
+        if "stock" in b:
+            sets.append("stock = ?")
+            params.append(self._stock_value(b["stock"]))
+        if "active" in b:
+            sets.append("active = ?")
+            params.append(self._bool(b["active"]))
+        delta = _need_int(b["stock_delta"], "pos.v_stock_delta", -MAX_STOCK, MAX_STOCK) if "stock_delta" in b else None
+        with self.tx() as c:
+            self._item_row(c, item_id, vid)
+            sets.append("updated_at = ?")
+            params.append(self.now_s())
+            c.execute(f"UPDATE pos_items SET {', '.join(sets)} WHERE id = ? AND venue_id = ?", (*params, item_id, vid))
+            if delta is not None:  # atomic: never below zero, only for items whose stock is tracked
+                got = c.execute("UPDATE pos_items SET stock = stock + ? WHERE id = ? AND venue_id = ? "
+                                "AND stock IS NOT NULL AND stock + ? >= 0", (delta, item_id, vid, delta))
+                if got.rowcount != 1:
+                    raise ApiError(409, "bad_input", "pos.err_stock_delta")
+            row = self._item_row(c, item_id, vid)
+        return json_response(self.item_view(row))
+
+    def api_item_delete(self, req, item_id):
+        vid = self.venue(req)
+        _need_id(item_id, "pos.err_nf_item")
+        with self.tx() as c:
+            got = c.execute("UPDATE pos_items SET active = 0, updated_at = ? WHERE id = ? AND venue_id = ?",
+                            (self.now_s(), item_id, vid))
+            if got.rowcount != 1:
+                raise ApiError(404, "not_found", "pos.err_nf_item")
+        return json_response({"id": item_id, "active": False})
+
+    # ------------------------------------------------------------------ manager: devices
+    def _device_row(self, c, device_id: str, venue_id: str):
+        _need_id(device_id, "pos.err_nf_device")
+        row = c.execute("SELECT * FROM pos_devices WHERE id = ? AND venue_id = ?", (device_id, venue_id)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "pos.err_nf_device")
+        return row
+
+    def api_devices_list(self, req):
+        vid = self.venue(req)
+        rows = self.conn().execute("SELECT * FROM pos_devices WHERE venue_id = ? ORDER BY created_at, id", (vid,)).fetchall()
+        return json_response({"devices": [self.device_view(r) for r in rows]})
+
+    def api_device_create(self, req):
+        vid = self.venue(req)
+        name = _need_text(req.json().get("name"), "pos.v_device_name", 60)
+        device_id = str(uuid.uuid4())
+        for _ in range(25):  # a code already used by another active device of this venue is simply redrawn
+            code = f"{secrets.randbelow(10 ** 6):06d}"
+            try:
+                with self.tx() as c:
+                    if c.execute("SELECT COUNT(*) FROM pos_devices WHERE venue_id = ? AND active = 1",
+                                 (vid,)).fetchone()[0] >= MAX_DEVICES:
+                        raise ApiError(409, "bad_input", "pos.err_device_limit", n=MAX_DEVICES)
+                    c.execute("INSERT INTO pos_devices (id, venue_id, name, code_hash, active, created_at) "
+                              "VALUES (?,?,?,?,1,?)", (device_id, vid, name, self.code_hash(vid, code), self.now_s()))
+                break
+            except sqlite3.IntegrityError:
+                continue
+        else:
+            raise ApiError(500, "server_error", "api.server")
+        return json_response({"id": device_id, "name": name, "code": code, "venue_id": vid,
+                              "login_url": f"{self.app.base_url}/pos/?venue={vid}"}, 201)
+
+    def api_device_code(self, req, device_id):
+        vid = self.venue(req)
+        for _ in range(25):
+            code = f"{secrets.randbelow(10 ** 6):06d}"
+            try:
+                with self.tx() as c:
+                    row = self._device_row(c, device_id, vid)
+                    if not row["active"]:
+                        raise ApiError(404, "not_found", "pos.err_nf_device")
+                    c.execute("UPDATE pos_devices SET code_hash = ? WHERE id = ?", (self.code_hash(vid, code), device_id))
+                    c.execute("DELETE FROM pos_sessions WHERE device_id = ?", (device_id,))  # old code, old sessions
+                break
+            except sqlite3.IntegrityError:
+                continue
+        else:
+            raise ApiError(500, "server_error", "api.server")
+        return json_response({"id": device_id, "code": code})
+
+    def api_device_delete(self, req, device_id):
+        vid = self.venue(req)
+        with self.tx() as c:
+            self._device_row(c, device_id, vid)
+            c.execute("UPDATE pos_devices SET active = 0 WHERE id = ?", (device_id,))
+            c.execute("DELETE FROM pos_sessions WHERE device_id = ?", (device_id,))
+        return json_response({"id": device_id, "active": False})
+
+    # ------------------------------------------------------------------ staff: login
+    def api_login(self, req):
+        self.app.rl["login_fail"].check(req.ip)
+        b = req.json()
+        vid, code = b.get("venue_id"), b.get("device_code")
+        if (not isinstance(vid, str) or not ID_RE.match(vid) or not isinstance(code, str)
+                or not re.fullmatch(r"[0-9]{6}", code)):
+            self.app.rl["login_fail"].add(req.ip)
+            raise ApiError(403, "forbidden", "pos.err_login")
+        self._login_rl.check(vid)  # 429 after repeated wrong codes for this venue (sessions already open keep working)
+        want = self.code_hash(vid, code)
+        row = self.conn().execute("SELECT * FROM pos_devices WHERE venue_id = ? AND code_hash = ? AND active = 1",
+                                  (vid, want)).fetchone()
+        if row is None or not _same(row["code_hash"], want):
+            self._login_rl.add(vid)
+            self.app.rl["login_fail"].add(req.ip)
+            raise ApiError(403, "forbidden", "pos.err_login")
+        token = secrets.token_urlsafe(32)
+        now = self.now()
+        expires = _iso(now + timedelta(seconds=SESSION_SECONDS))
+        with self.tx() as c:
+            c.execute("DELETE FROM pos_sessions WHERE expires_at <= ?", (_iso(now),))
+            c.execute("INSERT INTO pos_sessions (token_hash, device_id, venue_id, created_at, expires_at) "
+                      "VALUES (?,?,?,?,?)", (_sha256(token), row["id"], vid, _iso(now), expires))
+            c.execute("UPDATE pos_devices SET last_login_at = ? WHERE id = ?", (_iso(now), row["id"]))
+        venue = self.engine.get_venue(vid)
+        return json_response({"session": token, "expires_at": expires,
+                              "device": {"id": row["id"], "name": row["name"]},
+                              "venue": {"id": vid, "name": venue.get("name")}})
+
+    def api_logout(self, req):
+        s = self.staff(req)
+        with self.tx() as c:
+            c.execute("DELETE FROM pos_sessions WHERE token_hash = ?", (s["token_hash"],))
+        return json_response({"ok": True})
+
+    # ------------------------------------------------------------------ staff: catalog
+    def _card_ready(self) -> bool:
+        p = self.app.provider
+        if p is None:
+            return False
+        return callable(getattr(p, "pos_charge", None)) or (getattr(p, "name", "") == "fake" and self.app.test_mode())
+
+    def todays_events(self, venue_id: str, days: int = 1) -> list[dict]:
+        """The venue's public, published events that start between now and the end of today (Romanian time)."""
+        now = self.now()
+        _, end = _day_bounds(now, days)
+        city = self.engine.get_venue(venue_id).get("city")
+        out = []
+        for ev in self.engine.list_public_events(city):
+            if ev["venue_id"] == venue_id and _iso(now) < ev["starts_at"] < _iso(end):
+                out.append({"id": ev["id"], "title": ev["title"], "starts_at": ev["starts_at"],
+                            "price_bani": ev["price_bani"], "capacity": ev["capacity"],
+                            "remaining": ev["remaining"]})
+        return out
+
+    def api_catalog(self, req):
+        s = self.staff(req)
+        vid = s["venue_id"]
+        venue = self.engine.get_venue(vid)
+        rows = self.conn().execute("SELECT * FROM pos_items WHERE venue_id = ? AND active = 1 "
+                                   "ORDER BY category, name, id", (vid,)).fetchall()
+        items = [{k: v for k, v in self.item_view(r).items() if k not in ("active", "created_at", "updated_at")}
+                 for r in rows]
+        return json_response({
+            "venue": {"id": vid, "name": venue.get("name")}, "device": {"id": s["device_id"], "name": s["device_name"]},
+            "items": items, "events": self.todays_events(vid), "now": self.now_s(),
+            "methods": {"card": self._card_ready(), "cash": self.cash_enabled(), "test_mode": self.app.test_mode()}})
+
+    # ------------------------------------------------------------------ sales
+    @staticmethod
+    def _parse_cart(b: dict) -> tuple[dict, dict]:
+        raw_t, raw_i = b.get("tickets", []), b.get("items", [])
+        if not isinstance(raw_t, list) or not isinstance(raw_i, list):
+            raise ApiError(400, "bad_input", "pos.err_bad_cart")
+        if len(raw_t) + len(raw_i) > MAX_LINES:
+            raise ApiError(400, "bad_input", "pos.err_too_many_lines", n=MAX_LINES)
+        tickets: dict[str, int] = {}
+        items: dict[str, int] = {}
+        for raw, idkey, target, cap in ((raw_t, "event_id", tickets, MAX_TICKETS_PER_LINE),
+                                        (raw_i, "item_id", items, MAX_ITEM_QTY)):
+            for ln in raw:
+                ident = ln.get(idkey) if isinstance(ln, dict) else None
+                qty = ln.get("qty") if isinstance(ln, dict) else None
+                if (not isinstance(ident, str) or not ID_RE.match(ident) or isinstance(qty, bool)
+                        or not isinstance(qty, int) or not 1 <= qty <= cap):
+                    raise ApiError(400, "bad_input", "pos.err_bad_cart")
+                target[ident] = target.get(ident, 0) + qty
+                if target[ident] > cap:
+                    raise ApiError(400, "bad_input", "pos.err_bad_cart")
+        if not tickets and not items:
+            raise ApiError(400, "bad_input", "pos.err_empty_cart")
+        return tickets, items
+
+    def _resolve_events(self, venue_id: str, tickets: dict) -> dict:
+        """Events of THIS venue that can be sold at the door. Another venue's event looks exactly like a missing one."""
+        now_s = self.now_s()
+        out = {}
+        for eid in tickets:
+            try:
+                ev = self.engine.get_event(eid)
+            except EngineError as e:
+                if e.code == "forbidden" and any(r["event"]["id"] == eid for r in
+                                                 self.engine.venue_dashboard(venue_id)["events"]):
+                    raise ApiError(409, "not_active", "pos.err_event_private") from None
+                raise ApiError(404, "not_found", "pos.err_event_unavailable") from None
+            if ev["venue_id"] != venue_id:
+                raise ApiError(404, "not_found", "pos.err_event_unavailable")
+            if ev["visibility"] != "public" or ev["status"] != "published":
+                raise ApiError(409, "not_active", "pos.err_event_unavailable")
+            if ev["starts_at"] <= now_s:
+                raise ApiError(410, "expired", "pos.err_event_started", title=ev["title"])
+            out[eid] = ev
+        return out
+
+    def _begin_sale(self, sale_id, venue_id, device_id, idem, sig, method, items, ticket_lines, ticket_total):
+        """Phase 1, one transaction: take item stock (conditional UPDATEs, never below zero) and record the pending sale."""
+        now = self.now_s()
+        lines = list(ticket_lines)
+        item_total = 0
+        with self.tx() as c:
+            for item_id, qty in items.items():
+                row = c.execute("SELECT * FROM pos_items WHERE id = ? AND venue_id = ?", (item_id, venue_id)).fetchone()
+                if row is None:  # another venue's item looks exactly like a missing one
+                    raise ApiError(404, "not_found", "pos.err_nf_item")
+                if not row["active"]:
+                    raise ApiError(409, "not_active", "pos.err_item_unavailable", name=row["name"])
+                got = c.execute(
+                    "UPDATE pos_items SET stock = CASE WHEN stock IS NULL THEN NULL ELSE stock - ? END, updated_at = ? "
+                    "WHERE id = ? AND venue_id = ? AND active = 1 AND (stock IS NULL OR stock >= ?)",
+                    (qty, now, item_id, venue_id, qty))
+                if got.rowcount != 1:
+                    raise ApiError(409, "out_of_stock", "pos.err_out_of_stock", name=row["name"])
+                total = row["price_bani"] * qty
+                item_total += total
+                lines.append({"type": "item", "category": row["category"], "item_id": item_id, "name": row["name"],
+                              "qty": qty, "unit_price_bani": row["price_bani"], "total_bani": total,
+                              "vat_rate_bps": row["vat_rate_bps"], "vat_bani": _vat_included(total, row["vat_rate_bps"])})
+            c.execute("INSERT INTO pos_sales (id, venue_id, device_id, idempotency_key, cart_sig, lines, subtotal_bani, "
+                      "method, status, created_at) VALUES (?,?,?,?,?,?,?,?,'pending',?)",
+                      (sale_id, venue_id, device_id, idem, sig, json.dumps(lines, separators=(",", ":")),
+                       item_total + ticket_total, method, now))
+        return lines, item_total
+
+    def _reserve_tickets(self, sale_id, venue_id, ticket_lines, events) -> list[dict]:
+        """Phase 2: sell tickets through the engine (shared stock). Returns the engine orders, in order."""
+        orders: list[dict] = []
+        n = 0
+        for ln in ticket_lines:
+            left = ln["qty"]
+            ln["orders"] = []
+            while left > 0:
+                chunk = min(ENGINE_ORDER_MAX, left)
+                suffix = "" if n == 0 else f"-{n + 1}"
+                try:
+                    order = self.engine.reserve(ln["event_id"], f"pos-{sale_id}-{n}@{BUYER_DOMAIN}", chunk,
+                                                f"pos-{sale_id}-{n}", door_sale=True)
+                except EngineError as e:
+                    title = events[ln["event_id"]]["title"]
+                    if e.code == "sold_out":
+                        raise ApiError(409, "sold_out", "pos.err_sold_out", title=title) from None
+                    if e.code == "expired":
+                        raise ApiError(410, "expired", "pos.err_event_started", title=title) from None
+                    if e.code in ("not_active", "not_found", "forbidden"):
+                        raise ApiError(409, "not_active", "pos.err_event_unavailable") from None
+                    if e.code == "bad_input" and "seats" in e.message:  # a seat-map event needs a seat choice
+                        raise ApiError(409, "not_active", "pos.err_event_seated", title=title) from None
+                    raise self.app.from_engine(e) from None
+                rec = {"order_id": order["id"], "qty": chunk, "subtotal_bani": order["subtotal_bani"],
+                       "status": order["status"], "psp_event_id": f"pos-{sale_id}{suffix}",
+                       "title": events[ln["event_id"]]["title"]}
+                orders.append(rec)
+                ln["orders"].append({"order_id": order["id"], "qty": chunk, "subtotal_bani": order["subtotal_bani"]})
+                left -= chunk
+                n += 1
+            ln["total_bani"] = sum(o["subtotal_bani"] for o in ln["orders"])  # the engine's own arithmetic
+            ln["unit_price_bani"] = ln["total_bani"] // ln["qty"] if ln["qty"] else 0
+        return orders
+
+    def _charge_card(self, sale_id: str, total: int, body: dict) -> str:
+        """Approve a card payment through the provider interface and return the payment reference.
+
+        The PaymentProvider interface has no card-present charge, so a provider may offer an optional
+        `pos_charge(sale) -> {"approved": bool, "psp_ref": str}` (card terminal). The FakeProvider in test mode
+        approves (a request with "test_card": "decline" is declined). Any other provider without that method makes
+        card sales unavailable: a sale is never marked paid without evidence of payment."""
+        p = self.app.provider
+        if p is None or not self._card_ready():
+            raise ApiError(503, "payments_unavailable", "pos.err_card_unavailable")
+        terminal = getattr(p, "pos_charge", None)
+        if callable(terminal):
+            res = terminal({"sale_id": sale_id, "total_bani": total, "currency": "RON", "channel": "pos"})
+            approved = isinstance(res, dict) and res.get("approved") is True
+            ref = str(res.get("psp_ref") or "") if isinstance(res, dict) else ""
+        else:
+            approved = body.get("test_card") != "decline"
+            ref = f"fake-pos-{sale_id}"
+        if not approved:
+            raise ApiError(402, "card_declined", "pos.err_card_declined")
+        return ref or f"pos-{sale_id}"
+
+    def _abort(self, sale_id: str, venue_id: str, orders: list[dict]) -> None:
+        """Undo a sale that did not finish: void its ticket orders (hold released / tickets void), give the item
+        stock back and drop the pending row. Never raises (it runs while another error is being handled)."""
+        try:
+            with self.tx() as c:
+                row = c.execute("SELECT lines, status FROM pos_sales WHERE id = ?", (sale_id,)).fetchone()
+                if row is not None and row["status"] == "pending":
+                    for ln in json.loads(row["lines"]):
+                        if ln["type"] == "item":
+                            c.execute("UPDATE pos_items SET stock = stock + ? WHERE id = ? AND venue_id = ? "
+                                      "AND stock IS NOT NULL", (ln["qty"], ln["item_id"], venue_id))
+                    c.execute("DELETE FROM pos_sales WHERE id = ? AND status = 'pending'", (sale_id,))
+        except Exception as e:  # noqa: BLE001
+            log.error("pos abort (stock) failed: %s", type(e).__name__)
+        for o in orders:
+            try:
+                self.engine.void_order(venue_id, o["order_id"])
+            except Exception as e:  # noqa: BLE001
+                log.error("pos abort (order) failed: %s", type(e).__name__)
+
+    def sweep(self, force: bool = False) -> int:
+        """Undo sales stuck in 'pending' (the process died mid-sale). Runs at most every SWEEP_EVERY_SECONDS."""
+        now = self.engine.clock()
+        with self._sweep_lock:
+            if not force and self._last_sweep is not None and 0 <= now - self._last_sweep < SWEEP_EVERY_SECONDS:
+                return 0
+            self._last_sweep = now
+        cutoff = _iso(self.now() - timedelta(seconds=STALE_SALE_SECONDS))
+        rows = self.conn().execute("SELECT id, venue_id, lines FROM pos_sales WHERE status = 'pending' "
+                                   "AND created_at <= ?", (cutoff,)).fetchall()
+        for r in rows:
+            orders = [{"order_id": o["order_id"]} for ln in json.loads(r["lines"]) if ln["type"] == "ticket"
+                      for o in ln.get("orders", [])]
+            self._abort(r["id"], r["venue_id"], orders)
+        return len(rows)
+
+    def _replay(self, device_id: str, idem: str, sig: str, lang: str):
+        row = self.conn().execute("SELECT * FROM pos_sales WHERE device_id = ? AND idempotency_key = ?",
+                                  (device_id, idem)).fetchone()
+        if row is None:
+            return None
+        if row["cart_sig"] != sig:
+            raise ApiError(400, "bad_input", "pos.err_idem_reuse")
+        if row["status"] == "pending":
+            raise ApiError(409, "in_progress", "pos.err_sale_in_progress", headers=[("Retry-After", "3")])
+        return self.sale_response(row, lang, 200)
+
+    def api_sale(self, req):
+        s = self.staff(req)
+        vid, did = s["venue_id"], s["device_id"]
+        b = req.json()
+        idem = b.get("idempotency_key")
+        if not isinstance(idem, str) or not IDEM_RE.match(idem):
+            raise ApiError(400, "bad_input", "api.v_idem")
+        method = b.get("method")
+        if method not in METHODS:
+            raise ApiError(400, "bad_input", "pos.v_method")
+        if method == "cash" and not self.cash_enabled():
+            raise ApiError(403, "cash_disabled", "pos.err_cash_disabled")
+        tickets, items = self._parse_cart(b)
+        sig = json.dumps([method, sorted(tickets.items()), sorted(items.items())], separators=(",", ":"))
+        self.sweep()
+        replay = self._replay(did, idem, sig, req.lang)
+        if replay is not None:
+            return replay
+        events = self._resolve_events(vid, tickets)
+        sale_id = str(uuid.uuid4())
+        ticket_lines = [{"type": "ticket", "category": "ticket", "event_id": eid, "title": events[eid]["title"],
+                         "qty": qty, "unit_price_bani": events[eid]["price_bani"],
+                         "total_bani": events[eid]["price_bani"] * qty, "orders": []} for eid, qty in tickets.items()]
+        ticket_total = sum(ln["total_bani"] for ln in ticket_lines)
+        try:
+            lines, _ = self._begin_sale(sale_id, vid, did, idem, sig, method, items, ticket_lines, ticket_total)
+        except sqlite3.IntegrityError:  # the same key arrived twice at once: the other request owns the sale
+            replay = self._replay(did, idem, sig, req.lang)
+            if replay is not None:
+                return replay
+            raise ApiError(409, "in_progress", "pos.err_sale_in_progress") from None
+        orders: list[dict] = []
+        card_ref = None
+        try:
+            orders = self._reserve_tickets(sale_id, vid, [ln for ln in lines if ln["type"] == "ticket"], events)
+            total = sum(ln["total_bani"] for ln in lines)
+            with self.tx() as c:  # ids first: if the process dies now, the sweeper can still void these orders
+                c.execute("UPDATE pos_sales SET lines = ?, subtotal_bani = ? WHERE id = ? AND status = 'pending'",
+                          (json.dumps(lines, separators=(",", ":")), total, sale_id))
+            if total > 0 and method == "card":
+                card_ref = self._charge_card(sale_id, total, b)
+            for o in orders:
+                if o["status"] == "paid":  # free tickets: the engine confirmed them at reserve time
+                    continue
+                got = self.engine.confirm_paid(o["psp_event_id"], o["order_id"], o["psp_event_id"])
+                if len(got) != o["qty"]:  # the hold ran out and the seats were gone: nothing was issued
+                    raise ApiError(409, "sold_out", "pos.err_sold_out", title=o["title"])
+            now = self.now_s()
+            with self.tx() as c:
+                done = c.execute("UPDATE pos_sales SET status = 'paid', payment_ref = ?, paid_at = ? "
+                                 "WHERE id = ? AND status = 'pending'", (card_ref, now, sale_id))
+                if done.rowcount != 1:
+                    raise ApiError(409, "in_progress", "pos.err_sale_in_progress")
+                row = c.execute("SELECT * FROM pos_sales WHERE id = ?", (sale_id,)).fetchone()
+        except BaseException:
+            if card_ref is not None:
+                self._reverse_card(sale_id, card_ref)
+            self._abort(sale_id, vid, orders)
+            raise
+        return self.sale_response(row, req.lang, 201)
+
+    def _reverse_card(self, sale_id: str, ref: str) -> None:
+        """A card was approved but the sale then failed: ask the provider to void it if it can; else flag for review."""
+        p = self.app.provider
+        void = getattr(p, "pos_void", None)
+        try:
+            if callable(void):
+                void({"sale_id": sale_id, "psp_ref": ref})
+            elif getattr(p, "name", "") != "fake":
+                log.error("pos: card approved but sale %s failed; refund by hand", sale_id)
+        except Exception as e:  # noqa: BLE001
+            log.error("pos: card void failed for sale %s: %s", sale_id, type(e).__name__)
+
+    # ------------------------------------------------------------------ sales: manager and receipts
+    def _sale_row(self, sale_id: str, venue_id: str):
+        _need_id(sale_id)
+        row = self.conn().execute("SELECT * FROM pos_sales WHERE id = ? AND venue_id = ? AND status <> 'pending'",
+                                  (sale_id, venue_id)).fetchone()
+        if row is None:
+            raise ApiError(404, "not_found", "pos.err_nf_sale")
+        return row
+
+    def api_sale_get(self, req, sale_id):
+        manager = bool(req.headers.get("x-venue-key"))
+        vid = self.venue(req) if manager else self.staff(req)["venue_id"]
+        return self.sale_response(self._sale_row(sale_id, vid), req.lang, 200, manager=manager)
+
+    def _window(self, req) -> tuple[datetime, datetime]:
+        start, end = _day_bounds(self.now())
+        if "from" in req.query:
+            start = _parse_ts(req.query["from"])
+            end = start + timedelta(days=1)
+        if "to" in req.query:
+            end = _parse_ts(req.query["to"])
+        return start, end
+
+    @staticmethod
+    def _int_query(req, name: str, default: int, lo: int, hi: int) -> int:
+        if name not in req.query:
+            return default
+        try:
+            v = int(req.query[name])
+        except ValueError:
+            raise ApiError(400, "bad_input", "pos.v_range", lo=lo, hi=hi) from None
+        if not lo <= v <= hi:
+            raise ApiError(400, "bad_input", "pos.v_range", lo=lo, hi=hi)
+        return v
+
+    def api_sales_list(self, req):
+        vid = self.venue(req)
+        start, end = self._window(req) if ("from" in req.query or "to" in req.query) else (None, None)
+        where, params = ["venue_id = ?", "status <> 'pending'"], [vid]
+        if "device_id" in req.query:
+            where.append("device_id = ?")
+            params.append(req.query["device_id"][:64])
+        if "status" in req.query:
+            if req.query["status"] not in ("paid", "refunded"):
+                raise ApiError(400, "bad_input", "pos.v_status")
+            where.append("status = ?")
+            params.append(req.query["status"])
+        if start is not None:
+            where += ["created_at >= ?", "created_at < ?"]
+            params += [_iso(start), _iso(end)]
+        limit = self._int_query(req, "limit", 50, 1, 200)
+        offset = self._int_query(req, "offset", 0, 0, 1_000_000)
+        c = self.conn()
+        count = c.execute(f"SELECT COUNT(*) FROM pos_sales WHERE {' AND '.join(where)}", params).fetchone()[0]
+        rows = c.execute(f"SELECT * FROM pos_sales WHERE {' AND '.join(where)} ORDER BY created_at DESC, id "
+                         f"LIMIT ? OFFSET ?", (*params, limit, offset)).fetchall()
+        return json_response({"sales": [self.sale_view(r, manager=True) for r in rows], "count": count,
+                              "limit": limit, "offset": offset})
+
+    def api_refund(self, req, sale_id):
+        vid = self.venue(req)
+        row = self._sale_row(sale_id, vid)
+        if row["status"] == "paid":  # an already refunded sale is returned as it is (repeating a refund is harmless)
+            for ln in json.loads(row["lines"]):  # engine first (idempotent): void the tickets, give the seats back
+                for o in ln.get("orders", []) if ln["type"] == "ticket" else []:
+                    try:
+                        self.engine.void_order(vid, o["order_id"])
+                    except EngineError:
+                        raise ApiError(409, "not_active", "pos.err_not_refundable") from None
+            with self.tx() as c:  # the status flip is the guard: only one request restores the stock
+                flipped = c.execute("UPDATE pos_sales SET status = 'refunded', refunded_at = ? "
+                                    "WHERE id = ? AND venue_id = ? AND status = 'paid'", (self.now_s(), sale_id, vid))
+                if flipped.rowcount == 1:
+                    for ln in json.loads(row["lines"]):
+                        if ln["type"] == "item":
+                            c.execute("UPDATE pos_items SET stock = stock + ? WHERE id = ? AND venue_id = ? "
+                                      "AND stock IS NOT NULL", (ln["qty"], ln["item_id"], vid))
+        return self.sale_response(self._sale_row(sale_id, vid), req.lang, 200, manager=True)
+
+    # ------------------------------------------------------------------ shift reports
+    def report(self, venue_id: str, device_id: str | None, start: datetime, end: datetime) -> dict:
+        sql = ("SELECT status, method, subtotal_bani, lines FROM pos_sales WHERE venue_id = ? "
+               "AND status IN ('paid','refunded') AND created_at >= ? AND created_at < ?")
+        params: list = [venue_id, _iso(start), _iso(end)]
+        if device_id:
+            sql += " AND device_id = ?"
+            params.append(device_id)
+        sales = {"count": 0, "total_bani": 0}
+        refunded = {"count": 0, "total_bani": 0}
+        by_method = {m: {"sales": 0, "total_bani": 0} for m in METHODS}
+        by_cat = {k: {"units": 0, "total_bani": 0} for k in REPORT_CATEGORIES}
+        by_vat: dict[int, dict] = {}
+        by_item: dict[str, dict] = {}
+        tickets_sold = items_sold = 0
+        for r in self.conn().execute(sql, params):
+            if r["status"] == "refunded":
+                refunded["count"] += 1
+                refunded["total_bani"] += r["subtotal_bani"]
+                continue
+            sales["count"] += 1
+            sales["total_bani"] += r["subtotal_bani"]
+            by_method[r["method"]]["sales"] += 1
+            by_method[r["method"]]["total_bani"] += r["subtotal_bani"]
+            for ln in json.loads(r["lines"]):
+                cat = by_cat[ln["category"]]
+                cat["units"] += ln["qty"]
+                cat["total_bani"] += ln["total_bani"]
+                if ln["type"] == "ticket":
+                    tickets_sold += ln["qty"]
+                    continue
+                items_sold += ln["qty"]
+                g = by_vat.setdefault(ln["vat_rate_bps"], {"vat_rate_bps": ln["vat_rate_bps"], "gross_bani": 0, "vat_bani": 0})
+                g["gross_bani"] += ln["total_bani"]
+                g["vat_bani"] += ln["vat_bani"]
+                it = by_item.setdefault(ln["item_id"], {"item_id": ln["item_id"], "name": ln["name"],
+                                                        "category": ln["category"], "qty": 0, "total_bani": 0})
+                it["qty"] += ln["qty"]
+                it["total_bani"] += ln["total_bani"]
+        return {"from": _iso(start), "to": _iso(end), "sales": sales, "refunded": refunded, "by_method": by_method,
+                "by_category": by_cat, "tickets_sold": tickets_sold, "items_sold": items_sold,
+                "by_vat_rate": sorted(by_vat.values(), key=lambda g: g["vat_rate_bps"]),
+                "items": sorted(by_item.values(), key=lambda g: (g["category"], g["name"]))}
+
+    def api_device_report(self, req, device_id):
+        vid = self.venue(req)
+        row = self._device_row(self.conn(), device_id, vid)
+        start, end = self._window(req)
+        out = self.report(vid, device_id, start, end)
+        out["device"] = {"id": row["id"], "name": row["name"], "active": bool(row["active"])}
+        return json_response(out)
+
+    def api_shift(self, req):
+        s = self.staff(req)
+        start, end = self._window(req)
+        out = self.report(s["venue_id"], s["device_id"], start, end)
+        out["device"] = {"id": s["device_id"], "name": s["device_name"]}
+        rows = self.conn().execute(
+            "SELECT id, status, method, subtotal_bani, created_at FROM pos_sales WHERE venue_id = ? AND device_id = ? "
+            "AND status IN ('paid','refunded') AND created_at >= ? AND created_at < ? "
+            "ORDER BY created_at DESC, id LIMIT 20", (s["venue_id"], s["device_id"], _iso(start), _iso(end))).fetchall()
+        out["recent"] = [{"id": r["id"], "number": r["id"][:8].upper(), "status": r["status"], "method": r["method"],
+                          "total_bani": r["subtotal_bani"], "created_at": r["created_at"]} for r in rows]
+        return json_response(out)
+
+
+# --------------------------------------------------------------------------- route table
+
+def routes(app):
+    pos = Pos(app)
+    app._pos_ext = pos  # handle for tests and tooling
+    i = r"([A-Za-z0-9-]{1,64})"
+    return [
+        ("GET", r"/pos", pos.pos_redirect),
+        ("GET", r"/pos/(.*)", pos.pos_file),
+        # staff
+        ("POST", r"/api/pos/login", pos.api_login),
+        ("POST", r"/api/pos/logout", pos.api_logout),
+        ("GET", r"/api/pos/catalog", pos.api_catalog),
+        ("GET", r"/api/pos/shift", pos.api_shift),
+        ("POST", r"/api/pos/sales", pos.api_sale),
+        # venue manager
+        ("GET", r"/api/pos/sales", pos.api_sales_list),
+        ("GET", rf"/api/pos/sales/{i}", pos.api_sale_get),
+        ("POST", rf"/api/pos/sales/{i}/refund", pos.api_refund),
+        ("GET", r"/api/pos/items", pos.api_items_list),
+        ("POST", r"/api/pos/items", pos.api_item_create),
+        ("GET", rf"/api/pos/items/{i}", pos.api_item_get),
+        ("PUT", rf"/api/pos/items/{i}", pos.api_item_update),
+        ("PATCH", rf"/api/pos/items/{i}", pos.api_item_update),
+        ("DELETE", rf"/api/pos/items/{i}", pos.api_item_delete),
+        ("GET", r"/api/pos/devices", pos.api_devices_list),
+        ("POST", r"/api/pos/devices", pos.api_device_create),
+        ("POST", rf"/api/pos/devices/{i}/code", pos.api_device_code),
+        ("DELETE", rf"/api/pos/devices/{i}", pos.api_device_delete),
+        ("GET", rf"/api/pos/devices/{i}/shift-report", pos.api_device_report),
+    ]

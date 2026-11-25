@@ -1,0 +1,57 @@
+{
+  "event_id": "evt-vectors-001",
+  "event_key_b64": "395v4JUzaYV+2CG9vvA+ZVyiSYPZEaXHS+pnGZ/mp8U=",
+  "key_version": 1,
+  "vectors": [
+    {
+      "expected_ticket_id": "00000000-0000-4000-8000-000000000001",
+      "name": "valid_0",
+      "token": "AAAAAAAAQACAAAAAAAAAAT3X0P1FvrECIqfkT7ZWhlk"
+    },
+    {
+      "expected_ticket_id": "3f2b8c1e-5a9d-4e7f-b6a0-12c4d5e6f708",
+      "name": "valid_1",
+      "token": "PyuMHlqdTn-2oBLE1eb3CJvayLLAz9mKTzez_Zyqc54"
+    },
+    {
+      "expected_ticket_id": "ffffffff-ffff-4fff-bfff-ffffffffffff",
+      "name": "valid_2",
+      "token": "________T_-__________-PAELZwTgmC-7TVED-BoOE"
+    },
+    {
+      "expected_ticket_id": null,
+      "name": "tampered_ticket_id",
+      "token": "AyuMHlqdTn-2oBLE1eb3CJvayLLAz9mKTzez_Zyqc54"
+    },
+    {
+      "expected_ticket_id": null,
+      "name": "tampered_mac",
+      "token": "PyuMHlqdTn-2oBLE1eb3CJvayLLAz9AKTzez_Zyqc54"
+    },
+    {
+      "expected_ticket_id": null,
+      "name": "wrong_event_key",
+      "token": "AAAAAAAAQACAAAAAAAAAAQ0gYIRSDRckJnSOaqGr0kM"
+    },
+    {
+      "expected_ticket_id": null,
+      "name": "too_short",
+      "token": "PyuMHlqdTn-2oBLE1eb3CJvayLLAz9mKTzez_Zyqc5"
+    },
+    {
+      "expected_ticket_id": null,
+      "name": "too_long",
+      "token": "PyuMHlqdTn-2oBLE1eb3CJvayLLAz9mKTzez_Zyqc54A"
+    },
+    {
+      "expected_ticket_id": null,
+      "name": "empty",
+      "token": ""
+    },
+    {
+      "expected_ticket_id": null,
+      "name": "bad_chars",
+      "token": "!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!"
+    }
+  ]
+}
