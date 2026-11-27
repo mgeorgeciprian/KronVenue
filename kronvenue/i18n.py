@@ -81,6 +81,12 @@ RO = {
     "dash.fees": "Taxe cumpărători", "dash.comm": "Comision", "dash.door": "Cod de ușă",
     "dash.open": "Deschide pagina", "dash.status": "Stare", "dash.private": "privat",
     "dash.loading": "Se încarcă...",
+    "dash.pay_issues_h": "Probleme de plată deschise: {n}",
+    "dash.pay_issues_p": "Aceste comenzi erau deja plătite și au mai primit o plată: cumpărătorul a plătit de două ori. "
+                         "Comanda și biletele rămân la fel. Returnează a doua plată din contul furnizorului de plăți "
+                         "(KronVenue nu o returnează singur).",
+    "dash.pay_issue_line": "{event}: a doua plată de {amount} (referința {ref}), primită pe {when}. Comanda {order}.",
+    "dash.pay_issue_noamount": "sumă necomunicată",
     "status.draft": "Ciornă", "status.published": "Publicat", "status.cancelled": "Anulat",
     # --- door code
     "door.h": "Cod de ușă",
@@ -249,6 +255,12 @@ EN = {
     "dash.fees": "Buyer fees", "dash.comm": "Commission", "dash.door": "Door code",
     "dash.open": "Open page", "dash.status": "Status", "dash.private": "private",
     "dash.loading": "Loading...",
+    "dash.pay_issues_h": "Open payment issues: {n}",
+    "dash.pay_issues_p": "These orders were already paid and received another payment: the buyer paid twice. The order "
+                         "and its tickets stay as they are. Refund the second payment from the payment provider's account "
+                         "(KronVenue does not refund it by itself).",
+    "dash.pay_issue_line": "{event}: second payment of {amount} (reference {ref}), received on {when}. Order {order}.",
+    "dash.pay_issue_noamount": "amount not given",
     "status.draft": "Draft", "status.published": "Published", "status.cancelled": "Cancelled",
     "door.h": "Door code",
     "door.p": "Door staff use this 6-digit code in the Scanner app. A new code replaces the old one.",

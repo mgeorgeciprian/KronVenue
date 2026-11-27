@@ -603,12 +603,25 @@ class Engine:
             order = c.execute("SELECT * FROM orders WHERE id = ?", (str(order_id),)).fetchone()
             if order is None:
                 raise EngineError("not_found", "order not found")
+            now = self._now()
+            if order["status"] in ("paid", "refund_due"):
+                # Already paid. A replay of an event seen before changes nothing. A NEW event for the same payment (the
+                # order's own psp_ref) changes nothing either. A new event with ANOTHER psp_ref is a second payment: the
+                # buyer was charged twice, so it is recorded once (psp_ref is unique) for a refund by hand, whatever its
+                # amount, and the order and its tickets stay exactly as they are.
+                seen = c.execute("INSERT INTO psp_events (id, received_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
+                                 (psp_event_id, _iso(now)))
+                if seen.rowcount == 1 and psp_ref != order["psp_ref"]:
+                    c.execute("INSERT INTO payment_exceptions (id, order_id, psp_event_id, psp_ref, amount_bani, kind, "
+                              "status, created_at) VALUES (?, ?, ?, ?, ?, 'duplicate_payment', 'open', ?) "
+                              "ON CONFLICT DO NOTHING",
+                              (str(uuid.uuid4()), order["id"], psp_event_id, psp_ref, amount_bani, _iso(now)))
+                return self._ticket_dicts(c, order["id"])
             if amount_bani is not None and amount_bani != order["total_bani"]:
                 raise EngineError("bad_input", "payment amount does not match the order total")
-            now = self._now()
             seen = c.execute("INSERT INTO psp_events (id, received_at) VALUES (?, ?) ON CONFLICT (id) DO NOTHING",
                              (psp_event_id, _iso(now)))
-            if seen.rowcount == 0 or order["status"] in ("paid", "refund_due"):
+            if seen.rowcount == 0:
                 return self._ticket_dicts(c, order["id"])  # replay: nothing changes
             if order["status"] == "refunded":
                 raise EngineError("bad_input", "order was refunded")
@@ -880,6 +893,36 @@ class Engine:
                          "AND published_at >= ? AND published_at < ?", (str(venue_id), start, end)).fetchone()[0]
         return {"events": events, "month_tickets": m[0], "month_total_due_bani": m[1] + flat}
 
+    PAYMENT_ISSUE_STATUSES = ("open", "resolved")
+
+    def payment_issues(self, venue_id=None, *, status: str | None = "open", limit: int = 50, offset: int = 0) -> dict:
+        """Recorded payment exceptions (a second payment on an order that was already paid), newest first: one venue's, or
+        every venue's when `venue_id` is None (the platform owner's admin API). `status` 'open', 'resolved' or None (both).
+        Returns {"open": open count, "total": matching count, "items": [...]}. Never any buyer data: ids, the event title,
+        the provider's reference and event id, the amounts."""
+        where, params = ["1 = 1"], []
+        if venue_id is not None:
+            where.append("e.venue_id = ?")
+            params.append(str(venue_id))
+        base = ("FROM payment_exceptions x JOIN orders o ON o.id = x.order_id JOIN events e ON e.id = o.event_id "
+                "LEFT JOIN venues v ON v.id = e.venue_id WHERE " + " AND ".join(where))
+        c = self._conn()
+        open_n = c.execute(f"SELECT COUNT(*) {base} AND x.status = 'open'", params).fetchone()[0]
+        if status is not None:
+            base += " AND x.status = ?"
+            params = [*params, status]
+        total = c.execute(f"SELECT COUNT(*) {base}", params).fetchone()[0]
+        rows = c.execute(
+            f"SELECT x.*, o.event_id, o.total_bani AS order_total_bani, o.psp_ref AS order_psp_ref, e.title, e.venue_id, "
+            f"v.name AS venue_name {base} ORDER BY x.created_at DESC, x.id LIMIT ? OFFSET ?",
+            [*params, int(limit), int(offset)]).fetchall()
+        items = [{"id": r["id"], "kind": r["kind"], "status": r["status"], "created_at": r["created_at"],
+                  "order_id": r["order_id"], "event_id": r["event_id"], "event_title": r["title"],
+                  "venue_id": r["venue_id"], "venue_name": r["venue_name"], "psp_event_id": r["psp_event_id"],
+                  "psp_ref": r["psp_ref"], "first_psp_ref": r["order_psp_ref"], "amount_bani": r["amount_bani"],
+                  "order_total_bani": r["order_total_bani"]} for r in rows]
+        return {"open": open_n, "total": total, "items": items}
+
     ATTENDEE_STATUSES = ("paid", "pending", "refund_due", "refunded")
 
     def list_attendees(self, venue_id, event_id, *, status=None, limit=500, offset=0,
@@ -1096,8 +1139,17 @@ class Engine:
             c.execute("DELETE FROM seat_layouts WHERE event_id = ?", (ev["id"],))
             return self._event_dict(ev)
 
-    def seat_layout(self, event_id) -> dict | None:
-        """Summary of an event's seat layout, or None for a general-admission event."""
+    def _card_seat_pricing(self, c, event_id: str, seats: list[dict]) -> dict | None:
+        """Price cards (ext_prices): the seats' prices as the checkout makes them (see PriceCore.seat_pricing; `seats` get
+        their `price_bani` replaced). None, and nothing changed, without the hook or without a card."""
+        if self.prices is None:
+            return None
+        return self.prices.seat_pricing(c, self._event_row(c, event_id), seats)
+
+    def seat_layout(self, event_id, *, with_pricing: bool = True) -> dict | None:
+        """Summary of an event's seat layout, or None for a general-admission event. `prices` is the lowest price per seat
+        type; with a price card it is the card's default category plus the seat's surcharge (what a checkout without
+        categories charges) and `pricing` says what every category costs per seat type."""
         c = self._conn()
         row = c.execute("SELECT * FROM seat_layouts WHERE event_id = ?", (str(event_id),)).fetchone()
         if row is None:
@@ -1105,13 +1157,21 @@ class Engine:
         prices = {r["seat_type"]: r["price_bani"] for r in c.execute(
             "SELECT seat_type, MIN(price_bani) AS price_bani FROM event_seats WHERE event_id = ? GROUP BY seat_type",
             (row["event_id"],))}
-        return {"event_id": row["event_id"], "kind": row["kind"], "seat_count": row["seat_count"],
-                "vip_surcharge_bani": row["vip_surcharge_bani"], "prices": prices, "meta": json.loads(row["meta_json"])}
+        out = {"event_id": row["event_id"], "kind": row["kind"], "seat_count": row["seat_count"],
+               "vip_surcharge_bani": row["vip_surcharge_bani"], "prices": prices, "meta": json.loads(row["meta_json"])}
+        if with_pricing:
+            types = [{"type": t, "price_bani": p} for t, p in prices.items()]
+            card = self._card_seat_pricing(c, row["event_id"], types)
+            if card is not None:
+                out["prices"] = {x["type"]: x["price_bani"] for x in types}
+                out["pricing"] = card
+        return out
 
     def seat_map(self, event_id) -> dict:
         """Every seat with its status: available, held (an unpaid order holds it) or sold. Never any buyer data.
-        A hold whose time ran out shows as available even before the sweep releases it."""
-        info = self.seat_layout(event_id)
+        A hold whose time ran out shows as available even before the sweep releases it. With a price card every seat's
+        `price_bani` is the card's price (default category + the seat's surcharge), never the layout's own number."""
+        info = self.seat_layout(event_id, with_pricing=False)
         if info is None:
             raise EngineError("not_found", "seat layout not found")
         rows = self._conn().execute(
@@ -1128,21 +1188,28 @@ class Engine:
         counts = {"available": 0, "held": 0, "sold": 0}
         for s in seats:
             counts[s["status"]] += 1
+        card = self._card_seat_pricing(self._conn(), info["event_id"], seats)
+        if card is not None:
+            info["prices"] = {t: v["price_bani"] for t, v in card["seat_types"].items()}
+            info["pricing"] = card
         return {**info, "seats": seats, "counts": counts}
 
     def seat_quote(self, event_id, seat_ids) -> dict:
         """What these seats cost: per-seat prices, the buyer fee computed on their true sum, the total.
-        Says nothing about availability."""
+        Says nothing about availability. With a price card the prices are the checkout's own for a body without
+        categories (the default category plus each seat's surcharge), not the layout's."""
         ids = self._clean_seat_ids(seat_ids)
         c = self._conn()
         ev = self._event_row(c, event_id)
         if self._seats_for_order(c, ev["id"], ids) is None:
             raise EngineError("bad_input", "seats are required for this event")  # unreachable: no layout, ids given
         rows = self._seat_rows(c, ev["id"], ids)
-        q = pricing.quote_subtotal(sum(r["price_bani"] for r in rows))
+        plan = self.prices.plan(c, ev, len(rows), None, rows, None, self._now()) if self.prices is not None else None
+        prices = plan.prices if plan is not None else [r["price_bani"] for r in rows]
+        q = pricing.quote_subtotal(sum(prices))
         return {"qty": len(rows), "subtotal_bani": q.subtotal, "buyer_fee_bani": q.buyer_fee, "total_bani": q.total,
                 "seats": [{"id": r["seat_id"], "row": r["row_label"], "number": r["number"], "type": r["seat_type"],
-                           "price_bani": r["price_bani"]} for r in rows]}
+                           "price_bani": p} for r, p in zip(rows, prices)]}
 
     # ------------------------------------------------------------------ voiding an order (added for the POS)
     def void_order(self, venue_id, order_id) -> dict:

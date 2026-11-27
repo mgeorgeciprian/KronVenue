@@ -1,0 +1,44 @@
+{
+  "_comment": "Modelled on the Event Search example of developer.ticketmaster.com/products-and-docs/apis/discovery-api/v2/ (trimmed). Ids, names, dates and prices are invented for tests.",
+  "_embedded": {
+    "events": [
+      {
+        "name": "Symphonic Night Brasov",
+        "type": "event",
+        "id": "Z698xZu0ZaGQ1",
+        "test": false,
+        "url": "http://www.ticketmaster.com/event/0E0050681F51BA4C",
+        "locale": "en-us",
+        "images": [{"ratio": "16_9", "url": "https://s1.ticketm.net/dam/a/123/x.jpg", "width": 1136, "height": 639, "fallback": false}],
+        "sales": {"public": {"startDateTime": "2026-10-01T08:00:00Z", "endDateTime": "2026-12-10T17:00:00Z"}},
+        "dates": {"start": {"localDate": "2026-12-10", "localTime": "19:00:00", "dateTime": "2026-12-10T17:00:00Z",
+                            "dateTBD": false, "dateTBA": false, "timeTBA": false, "noSpecificTime": false},
+                  "timezone": "Europe/Bucharest", "status": {"code": "onsale"}},
+        "classifications": [{"primary": true, "segment": {"id": "KZFzniwnSyZfZ7v7nJ", "name": "Music"},
+                             "genre": {"id": "x", "name": "Classical"}}],
+        "priceRanges": [{"type": "standard", "currency": "EUR", "min": 30, "max": 80},
+                        {"type": "standard", "currency": "EUR", "min": 25.5, "max": 25.5}],
+        "_embedded": {"venues": [{"name": "Sala Patria", "id": "KovZ1", "timezone": "Europe/Bucharest",
+                                  "city": {"name": "Brasov"}, "country": {"name": "Romania", "countryCode": "RO"},
+                                  "address": {"line1": "Bd. Eroilor 29"},
+                                  "location": {"longitude": "25.5887", "latitude": "45.6427"}}]}
+      },
+      {
+        "name": "Cancelled show",
+        "type": "event",
+        "id": "Z698xZu0ZaGQ2",
+        "url": "https://www.ticketmaster.com/event/0E0050681F51BA4D",
+        "dates": {"start": {"localDate": "2026-12-11", "dateTime": "2026-12-11T17:00:00Z"}, "status": {"code": "canceled"}}
+      },
+      {
+        "name": "No time yet",
+        "type": "event",
+        "id": "Z698xZu0ZaGQ3",
+        "url": "https://www.ticketmaster.com/event/0E0050681F51BA4E",
+        "dates": {"start": {"localDate": "2027-01-11", "dateTBA": true, "timeTBA": true}, "status": {"code": "onsale"}}
+      }
+    ]
+  },
+  "_links": {"self": {"href": "/discovery/v2/events.json?size=50"}},
+  "page": {"size": 50, "totalElements": 3, "totalPages": 1, "number": 0}
+}

@@ -63,6 +63,10 @@ RO = {
     "seat.js_counts": "{free} locuri libere din {total}",
     "seat.js_held_note": "Locurile sunt ținute pentru tine 10 minute. Finalizează plata.",
     "seat.js_quote_wait": "Se calculează prețul...",
+    # price cards (ext_prices): the map shows the card's prices; a seat's difference to a standard seat is shown apart
+    "seat.js_diff_vip": "{sign}{amount} pentru locul VIP, inclus", "seat.js_diff_standard": "{sign}{amount} pentru acest loc, inclus",
+    "seat.js_diff_wheelchair": "{sign}{amount} pentru locul de scaun cu rotile, inclus",
+    "seat.js_cat_price": "{label}: {price}",
     # --- API messages
     "seat.e_taken": "Unul sau mai multe locuri nu mai sunt disponibile: {seats}. Alege altele.",
     "seat.e_unknown": "Un loc ales nu există în această sală.",
@@ -128,6 +132,9 @@ EN = {
     "seat.js_counts": "{free} of {total} seats free",
     "seat.js_held_note": "Your seats are held for you for 10 minutes. Finish the payment.",
     "seat.js_quote_wait": "Working out the price...",
+    "seat.js_diff_vip": "{sign}{amount} for the VIP seat, included", "seat.js_diff_standard": "{sign}{amount} for this seat, included",
+    "seat.js_diff_wheelchair": "{sign}{amount} for the wheelchair space, included",
+    "seat.js_cat_price": "{label}: {price}",
     "seat.e_taken": "One or more seats are no longer available: {seats}. Choose other seats.",
     "seat.e_unknown": "A chosen seat does not exist in this room.",
     "seat.e_required": "Choose your seats on the map: this event has numbered seats.",
@@ -517,18 +524,24 @@ class Seating:
         m = self.engine.seat_map(event_id)
         meta = m["meta"]
         extra = {k: meta[k] for k in ("overrides", "front_label") if meta.get(k)}  # only when the venue edited by hand
-        return {"event_id": event_id, "kind": m["kind"], "seat_count": m["seat_count"], "hold_seconds": HOLD_SECONDS,
-                "layout": {"front": meta.get("front", "stage"), "sections": meta.get("sections", 1),
-                           "rows": meta.get("rows", []), "bounds": meta.get("bounds"), "params": meta.get("params"),
-                           **extra},
-                "prices": m["prices"], "counts": m["counts"], "seats": m["seats"]}
+        out = {"event_id": event_id, "kind": m["kind"], "seat_count": m["seat_count"], "hold_seconds": HOLD_SECONDS,
+               "layout": {"front": meta.get("front", "stage"), "sections": meta.get("sections", 1),
+                          "rows": meta.get("rows", []), "bounds": meta.get("bounds"), "params": meta.get("params"),
+                          **extra},
+               "prices": m["prices"], "counts": m["counts"], "seats": m["seats"]}
+        if m.get("pricing"):   # a price card (ext_prices): every category's price per seat type, surcharges apart
+            out["pricing"] = m["pricing"]
+        return out
 
     def seating_summary(self, event_id: str) -> dict | None:
         info = self.engine.seat_layout(event_id)
         if info is None:
             return None
-        return {"seat_count": info["seat_count"], "kind": info["kind"], "prices": info["prices"],
-                "seats_url": f"/api/public/events/{event_id}/seats", "quote_url": f"/api/public/events/{event_id}/quote"}
+        out = {"seat_count": info["seat_count"], "kind": info["kind"], "prices": info["prices"],
+               "seats_url": f"/api/public/events/{event_id}/seats", "quote_url": f"/api/public/events/{event_id}/quote"}
+        if info.get("pricing"):
+            out["pricing"] = info["pricing"]
+        return out
 
     def public_event(self, req, event_id: str) -> dict:
         """The published event for a visitor (private events need the invite), like the built-in public routes."""

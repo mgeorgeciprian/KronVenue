@@ -69,8 +69,11 @@
     if (!ids.length) { ul.appendChild(h('li', { 'class': 'muted' }, t('seat.selected_none'))); return ul; }
     ids.forEach(function (id) {
       var sid = 'pcs-' + id, sel = h('select', { id: sid });
+      /* the seat's own price per category (VIP surcharge included), from the seat map; the card's price otherwise */
+      var sp = window.KV_SEATS && window.KV_SEATS.pricing ? window.KV_SEATS.pricing(id) : null;
       data.categories.forEach(function (c) {
-        sel.appendChild(h('option', { value: c.key }, c.label + ' · ' + (c.price_bani === 0 ? t('common.free') : KV.money(c.price_bani))));
+        var p = sp && sp.prices && sp.prices[c.key] !== undefined ? sp.prices[c.key] : c.price_bani;
+        sel.appendChild(h('option', { value: c.key }, c.label + ' · ' + (p === 0 ? t('common.free') : KV.money(p))));
       });
       sel.value = seatCat[id] && byKey(seatCat[id]) ? seatCat[id] : def();
       sel.addEventListener('change', function () { seatCat[id] = sel.value; ask(); });

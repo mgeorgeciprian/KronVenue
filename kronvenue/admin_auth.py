@@ -20,8 +20,12 @@ failed tokens and a per-token request limit. Every failure that involves a token
 caller cannot tell an unknown token from a revoked, expired or IP-blocked one. The caller of require_admin writes the
 audit row (`AdminGate.audit`) once the call has succeeded (ext_admin does that for every route).
 
-Legacy: the environment token KRONVENUE_ADMIN_TOKEN (used by the directory editor at /admin/articles) is also
-accepted here as a superuser with every scope, audited with source 'env-token'. Replace it with a superuser token.
+The editor pages (/admin/articles, /admin/partners, kronvenue/directory/web.py) use the same gate with the scope
+`content:write`: their sign-in form checks the pasted token with `require_token`, and their session cookie names the
+token, which `lookup_token_id` checks again on every request (a revoked token ends its sessions at once).
+
+Legacy: the environment token KRONVENUE_ADMIN_TOKEN is also accepted here as a superuser with every scope, audited
+with source 'env-token'. Replace it with a superuser token.
 """
 from __future__ import annotations
 
@@ -43,7 +47,7 @@ from . import admin_text  # noqa: F401  (registers the admin.* texts used by the
 from . import db, validation, whitelabel
 from .api import ApiError, RateLimiter
 
-SCOPES = ("venues:read", "plans:write", "usage:read", "audit:read", "webhooks:manage")
+SCOPES = ("venues:read", "plans:write", "usage:read", "audit:read", "webhooks:manage", "content:write")
 READ_SCOPES = frozenset({"venues:read", "usage:read", "audit:read"})
 ROLES = ("superuser", "support")
 SOURCES = ("token", "env-token", "cli")
@@ -395,6 +399,25 @@ def lookup_token(conn, token: str, ip: str | None, now: float) -> Caller | None:
     return Caller("token", row["role"], scopes, row["admin_id"], row["id"], row["name"])
 
 
+def lookup_token_id(conn, token_id: str, ip: str | None, now: float) -> Caller | None:
+    """The caller behind a token ID (an editor session names its token): the same checks as lookup_token (revoked,
+    expired, disabled admin, IP allowlist), without the token itself."""
+    if not isinstance(token_id, str) or not re.fullmatch(r"[0-9a-f-]{36}", token_id):
+        return None
+    row = conn.execute(
+        "SELECT t.id, t.admin_id, t.name, t.scopes, t.expires_at, t.revoked_at, t.ip_allowlist, u.role, u.disabled_at "
+        "FROM admin_tokens t JOIN admin_users u ON u.id = t.admin_id WHERE t.id = ?", (token_id,)).fetchone()
+    if row is None or row["revoked_at"] or row["disabled_at"] or row["expires_at"] <= iso(now) or row["role"] not in ROLES:
+        return None
+    if not ip_in(ip, json.loads(row["ip_allowlist"]) if row["ip_allowlist"] else None):
+        return None
+    try:
+        scopes = frozenset(s for s in json.loads(row["scopes"]) if s in SCOPES)
+    except (ValueError, TypeError):
+        return None
+    return Caller("token", row["role"], scopes, row["admin_id"], row["id"], row["name"])
+
+
 def env_token_ok(env, given: str) -> bool:
     """The legacy KRONVENUE_ADMIN_TOKEN (at least 20 characters), compared in constant time."""
     expected = (env.get(ENV_TOKEN) or "").strip() if env is not None else ""
@@ -447,12 +470,15 @@ class AdminGate:
         return ApiError(401, "unauthorized", "admin.err_unauthorized",
                         headers=[("WWW-Authenticate", 'Bearer realm="kronvenue-admin"')])
 
-    def authenticate(self, req) -> Caller:
-        """The caller, or 401. Failed tokens count toward a per-IP limit (429 once it is reached, even for a good one)."""
+    def authenticate(self, req, token: str | None = None) -> Caller:
+        """The caller, or 401. Failed tokens count toward a per-IP limit (429 once it is reached, even for a good one).
+        `token` given: that token (an editor's sign-in form) instead of the Authorization header."""
         fails = self.app.rl["admin_fail"]
         fails.check(req.ip)
-        auth = req.headers.get("authorization", "")
-        token = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+        if token is None:
+            auth = req.headers.get("authorization", "")
+            token = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+        token = token.strip() if isinstance(token, str) else ""
         if not token:
             raise self.unauthorized()
         who = None
@@ -466,8 +492,8 @@ class AdminGate:
             raise self.unauthorized()
         return Caller(who.source, who.role, who.scopes, who.admin_id, who.token_id, who.token_name, self.ip_hash(req.ip))
 
-    def require(self, req, scope: str | None) -> Caller:
-        who = self.authenticate(req)
+    def require(self, req, scope: str | None, *, token: str | None = None) -> Caller:
+        who = self.authenticate(req, token)
         per_token = self.app.rl["admin_token"]
         per_token.check(who.key)
         per_token.add(who.key)
@@ -475,6 +501,17 @@ class AdminGate:
             self.audit(who, "denied", None, {"scope": scope, "route": req.path[:120]})
             raise ApiError(403, "forbidden", "admin.err_scope", scope=scope)
         return who
+
+    def require_token(self, req, token: str, scope: str | None) -> Caller:
+        """require() for a token pasted into a sign-in form (the editor pages)."""
+        return self.require(req, scope, token=token if isinstance(token, str) else "")
+
+    def session_caller(self, req, token_id: str) -> Caller | None:
+        """The live caller behind an editor session's token id, with this request's IP hash; None if it is gone."""
+        who = lookup_token_id(self.conn(), token_id, req.ip, self.now())
+        if who is None:
+            return None
+        return Caller(who.source, who.role, who.scopes, who.admin_id, who.token_id, who.token_name, self.ip_hash(req.ip))
 
     def audit(self, who: Caller, action: str, target: str | None, details: dict | None = None) -> None:
         conn = self.conn()

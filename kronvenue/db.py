@@ -162,6 +162,22 @@ CREATE TABLE IF NOT EXISTS seat_claims (
 CREATE UNIQUE INDEX IF NOT EXISTS seat_claims_active ON seat_claims (event_id, seat_id)
   WHERE status IN ('held', 'sold');
 CREATE INDEX IF NOT EXISTS seat_claims_ticket ON seat_claims (ticket_id) WHERE ticket_id IS NOT NULL;
+
+-- A second payment on an order that was already paid (a new psp_event_id AND a psp_ref other than the order's own): the
+-- buyer was charged twice. The order does not change; the payment is kept here once (psp_ref is unique) until it is refunded
+-- at the provider. Mirrored for PostgreSQL in migrations/012_payment_exceptions.sql.
+CREATE TABLE IF NOT EXISTS payment_exceptions (
+  id           TEXT PRIMARY KEY,
+  order_id     TEXT NOT NULL REFERENCES orders(id),
+  psp_event_id TEXT NOT NULL UNIQUE,
+  psp_ref      TEXT NOT NULL UNIQUE,
+  amount_bani  INTEGER CHECK (amount_bani IS NULL OR amount_bani >= 0),
+  kind         TEXT NOT NULL DEFAULT 'duplicate_payment' CHECK (kind IN ('duplicate_payment')),
+  status       TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved')),
+  created_at   TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS payment_exceptions_order ON payment_exceptions (order_id);
+CREATE INDEX IF NOT EXISTS payment_exceptions_open ON payment_exceptions (created_at) WHERE status = 'open';
 """
 
 

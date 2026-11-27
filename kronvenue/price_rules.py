@@ -603,6 +603,34 @@ class PriceCore:
             return [vip if r["seat_type"] == "vip" else 0 for r in seat_rows]
         return [r["price_bani"] - std for r in seat_rows]
 
+    def seat_pricing(self, c, ev, seats: list[dict]) -> dict | None:
+        """What the seats of a carded event cost, exactly as `plan` prices them (no member price: that needs the member's
+        code). `seats` are dicts with `type` and the layout's `price_bani`; each one's `price_bani` becomes its price with the
+        card's DEFAULT category (what a checkout without categories charges: the layout price would be wrong). Returns the
+        `pricing` block of the seat map ({default_category, categories, seat_types: {type: {surcharge_bani, price_bani,
+        from_bani, prices: {category: bani}}}}), or None for an event without a card (then nothing is changed)."""
+        table = self.table_for_event(c, ev)
+        if table is None:
+            return None
+        cats = table["categories"]
+        rows = [{"seat_type": s["type"], "price_bani": s["price_bani"]} for s in seats]
+        extra = self.seat_surcharges(c, ev["id"], rows)
+        types: dict = {}
+        for s, x in zip(seats, extra):
+            s["price_bani"] = max(0, cats[0]["price_bani"] + x)
+            if s["type"] not in types or x < types[s["type"]]:
+                types[s["type"]] = x                    # one surcharge per type (the layout fixes one price per type)
+        out = {}
+        for ty, x in sorted(types.items()):
+            prices = {cat["key"]: max(0, cat["price_bani"] + x) for cat in cats}
+            out[ty] = {"surcharge_bani": x, "price_bani": prices[cats[0]["key"]], "from_bani": min(prices.values()),
+                       "prices": prices}
+        return {"default_category": cats[0]["key"],
+                "categories": [{"key": cat["key"], "label_ro": category_label(cat, "ro"),
+                                "label_en": category_label(cat, "en"), "price_bani": cat["price_bani"],
+                                "requires_id_check": bool(cat["requires_id_check"])} for cat in cats],
+                "seat_types": out}
+
     # ------------------------------------------------------------------ members
     @staticmethod
     def member_used(c, event_id: str, member_id: str, now_s: str) -> int:

@@ -7,14 +7,17 @@
   GET  /brasov/ghid/<slug>           one PUBLISHED article (a draft is 404 here)
   GET  /brasov/sitemap.xml           directory, venues with events, published articles, KronVenue's Brașov events
   GET  /bot                          what KronVenueBot is, its rules, how to opt out
-  GET  /admin/articles               the editor page (KRONVENUE_ADMIN_TOKEN; login form, cookie session)
+  GET  /admin/articles               the editor page (admin token with the scope content:write; login form, cookie)
   GET  /admin/articles/<id>          preview of any article (editor only)
   POST /admin/login, /admin/logout, /admin/articles/<id>/(approve|unpublish|reject)
 
 Rules kept here: every value is escaped (pages.esc); external events never get Event JSON-LD (we do not claim them),
 their link carries rel="nofollow noopener" and the source is named; only KronVenue's own events get JSON-LD and
-images (posters through App.card_hooks). Admin: constant-time token check, failed attempts rate-limited per IP, the
-session cookie is an HMAC (never the token), HttpOnly, SameSite=Strict, Path=/admin; every POST needs a CSRF value.
+images (posters through App.card_hooks). Admin: the token goes through admin_auth (require_admin with the scope
+content:write: kva_ tokens, or the legacy KRONVENUE_ADMIN_TOKEN), failed attempts are rate-limited per IP, the session
+cookie names the token's id with an HMAC keyed from the master secret (never the token), and the token is checked
+again on every request; HttpOnly, SameSite=Strict, Path=/admin; every POST needs a CSRF value; every change is
+audited. The partner admin (/admin/partners, kronvenue/partners/web.py) shares this sign-in.
 """
 from __future__ import annotations
 
@@ -27,7 +30,8 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import parse_qs, urlencode, urlsplit
 from xml.sax.saxutils import escape as xml_escape
 
-from .. import pages
+from .. import admin_auth, pages
+from ..admin_auth import Caller
 from ..api import ApiError, RateLimiter, Response
 from . import text  # noqa: F401  (registers the dir.* texts)
 from . import tz
@@ -49,6 +53,9 @@ PUBLIC_CACHE = "public, max-age=120"
 ADMIN_COOKIE = "kv_admin"
 SESSION_SECONDS = 8 * 3600
 MIN_TOKEN = 20
+EDITOR_SCOPE = "content:write"
+NEXT_PATHS = ("/admin/articles", "/admin/partners")
+SESSION_TAG = b"kronvenue/editor-session/v1"
 EMAIL_RE = re.compile(r"[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,24}")
 
 
@@ -126,6 +133,17 @@ class DirectoryWeb:
 
     def now(self) -> datetime:
         return self.app.now()
+
+    def partner_part(self, fn) -> str:
+        """Markup from the partners extension (kronvenue/partners/web.py); never takes a directory page down."""
+        partners = getattr(self.app, "ext_partners", None)
+        if partners is None:
+            return ""
+        try:
+            return fn(partners) or ""
+        except Exception as e:
+            log.error("partner block failed: %s", type(e).__name__)
+            return ""
 
     # ------------------------------------------------------------------ cards
     def kv_cards(self, items: list[dict], lang: str) -> str:
@@ -229,6 +247,7 @@ class DirectoryWeb:
         none = "" if (kv or ext) else f'<ul class="list"><li class="muted">{L(lang, "dir.none")}</li></ul>'
         reset = (f'<p><a href="{esc(self.href("/brasov/evenimente", lang))}">{L(lang, "dir.reset")}</a></p>'
                  if filtered else "")
+        near = self.partner_part(lambda p: p.events_block(lang))
         body = f"""
 <h1>{L(lang, 'dir.title')}</h1>
 <p class="lead">{L(lang, 'dir.lead')}</p>
@@ -241,7 +260,7 @@ class DirectoryWeb:
   <div class="field"><button class="btn primary" type="submit">{L(lang, 'dir.apply')}</button></div>
 </form>
 <p class="dir-count" role="status">{L(lang, 'dir.count', n=len(kv) + len(ext))}</p>
-{reset}{kv_html}{ext_html}{none}
+{reset}{kv_html}{ext_html}{none}{near}
 <p><a href="{esc(self.href('/brasov/ghid', lang))}">{L(lang, 'dir.nav_guide')}</a></p>
 """
         title = tr(lang, "dir.title")
@@ -329,7 +348,11 @@ class DirectoryWeb:
             if art.get("updated_at") and art["updated_at"][:10] > art["published_at"][:10]:
                 meta.append(L(lang, "dir.updated", date=self._date(art["updated_at"], lang)))
         days: dict[str, list] = {}
+        partner_items = []
         for it in art.get("items") or []:
+            if it.get("kind") == "partner":      # partner products (facts) approved with the article
+                partner_items.append(it)
+                continue
             days.setdefault(it["local_date"], []).append(it)
         sections = []
         for d, its in sorted(days.items()):
@@ -363,6 +386,7 @@ class DirectoryWeb:
 {intro_html}
 <p class="hint">{L(lang, 'dir.guide_check')}</p>
 {"".join(sections)}
+{self.partner_part(lambda p: p.article_section(partner_items, lang)) if partner_items else ""}
 {summary_html}
 <p><a class="btn" href="{esc(self.href('/brasov/evenimente', lang))}">{L(lang, 'dir.guide_back')}</a></p>
 </article>
@@ -446,50 +470,100 @@ Disallow: /</pre>
         head = self._head(req, "/bot", title, tr(lang, "dir.bot_p1"))
         return self._public(req, self._layout(req, title, body, head, page="bot"))
 
-    # ------------------------------------------------------------------ editor: authentication
-    def _token(self) -> str:
-        t = (self.app.env.get("KRONVENUE_ADMIN_TOKEN") or "").strip()
-        return t if len(t) >= MIN_TOKEN else ""
+    # ------------------------------------------------------------------ editor: authentication (admin_auth)
+    def gate(self):
+        return admin_auth.gate(self.app)
 
     def _key(self) -> bytes:
-        return hashlib.sha256(b"kronvenue-admin-session|" + self._token().encode("utf-8")).digest()
+        master = getattr(self.app.engine, "_master", None)
+        if not isinstance(master, (bytes, bytearray)) or not master:
+            raise RuntimeError("the engine has no master secret")
+        return hmac.new(bytes(master), SESSION_TAG, hashlib.sha256).digest()
 
-    def token_ok(self, given) -> bool:
-        token = self._token()
-        if not token or not isinstance(given, str) or len(given) > 512:
-            return False
-        return hmac.compare_digest(hashlib.sha256(given.encode("utf-8", "replace")).digest(),
-                                   hashlib.sha256(token.encode("utf-8")).digest())
+    def _env_mark(self) -> str:
+        """A short hash of the legacy env token: a session made with it ends when the variable changes."""
+        t = (self.app.env.get(admin_auth.ENV_TOKEN) or "").strip()
+        return hashlib.sha256(t.encode("utf-8")).hexdigest()[:16] if len(t) >= MIN_TOKEN else ""
 
-    def _session_value(self) -> str:
-        exp = int(self.app.engine.clock()) + SESSION_SECONDS
-        sig = hmac.new(self._key(), f"session|{exp}".encode(), hashlib.sha256).hexdigest()
-        return f"{exp}.{sig}"
+    def _sig(self, exp: str, kind: str, tid: str) -> str:
+        mark = self._env_mark() if kind == "e" else ""
+        return hmac.new(self._key(), f"session|{exp}|{kind}|{tid}|{mark}".encode(), hashlib.sha256).hexdigest()
 
-    def _session_ok(self, raw: str) -> bool:
-        if not raw or "." not in raw or len(raw) > 200:
-            return False
-        exp, sig = raw.split(".", 1)
-        if not exp.isdigit() or int(exp) < self.app.engine.clock():
-            return False
-        good = hmac.new(self._key(), f"session|{exp}".encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(good.encode(), sig.encode())
+    def _session_value(self, who: Caller) -> str:
+        exp = str(int(self.app.engine.clock()) + SESSION_SECONDS)
+        kind, tid = ("t", who.token_id) if who.token_id else ("e", "-")
+        return f"{exp}.{kind}.{tid}.{self._sig(exp, kind, tid)}"
+
+    def session_caller(self, req) -> Caller | None:
+        """The editor behind a valid, unexpired session cookie whose token is still live and has content:write."""
+        raw = req.cookies.get(ADMIN_COOKIE, "")
+        if not raw or len(raw) > 200 or raw.count(".") != 3:
+            return None
+        exp, kind, tid, sig = raw.split(".")
+        if not exp.isdigit() or int(exp) < self.app.engine.clock() or kind not in ("t", "e"):
+            return None
+        if kind == "e" and (tid != "-" or not self._env_mark()):
+            return None
+        if not hmac.compare_digest(self._sig(exp, kind, tid).encode(), sig.encode()):
+            return None
+        g = self.gate()
+        if kind == "e":
+            return Caller("env-token", "superuser", frozenset(admin_auth.SCOPES), ip_hash=g.ip_hash(req.ip))
+        who = g.session_caller(req, tid)
+        return who if who is not None and who.can(EDITOR_SCOPE) else None
 
     def _csrf(self, raw_session: str) -> str:
         return hmac.new(self._key(), f"csrf|{raw_session}".encode(), hashlib.sha256).hexdigest()[:40]
 
-    def authed(self, req) -> bool:
-        """A valid session cookie, or `Authorization: Bearer <token>` (scripts). Failed bearer tokens count toward the
-        per-IP limit, like failed logins."""
-        if self._session_ok(req.cookies.get(ADMIN_COOKIE, "")):
-            return True
+    def csrf_for(self, req) -> str:
+        raw = req.cookies.get(ADMIN_COOKIE, "")
+        return self._csrf(raw) if raw and self.session_caller(req) is not None else ""
+
+    def editor(self, req) -> tuple[Caller | None, str]:
+        """(caller, '') for a valid session or `Authorization: Bearer <token>` (scripts) with content:write;
+        (None, 'login') without a valid one; (None, 'scope') for a valid token without the scope. Failed bearer tokens
+        count toward the per-IP limits (this page's and admin_auth's); 429 once a limit is reached."""
+        who = self.session_caller(req)
+        if who is not None:
+            return who, ""
         auth = req.headers.get("authorization", "")
-        if auth.lower().startswith("bearer "):
-            self.rl["admin_fail"].check(req.ip)
-            if self.token_ok(auth[7:].strip()):
-                return True
-            self.rl["admin_fail"].add(req.ip)
-        return False
+        if auth[:7].lower() != "bearer ":
+            return None, "login"
+        self.rl["admin_fail"].check(req.ip)
+        try:
+            return self.gate().require(req, EDITOR_SCOPE), ""
+        except ApiError as e:
+            if e.status == 401:
+                self.rl["admin_fail"].add(req.ip)
+                return None, "login"
+            if e.status == 403:
+                return None, "scope"
+            raise
+
+    def refused(self, req, problem: str, next_path: str = "/admin/articles") -> Response:
+        if problem == "scope":
+            return self._admin_page(req, f'<h1>{L(req.lang, "dir.adm_title")}</h1>'
+                                         f'<p class="card note" role="alert">{L(req.lang, "dir.adm_scope")}</p>', status=403)
+        return self._admin_page(req, self._login_form(req, next_path=next_path), status=401)
+
+    def post_guard(self, req, next_path: str = "/admin/articles"):
+        """Every editor POST: rate limit, same origin, a session or a bearer token, the form, the CSRF value (session
+        only). Returns (caller, form) or a Response to send instead."""
+        self.rl["admin_post"].check(req.ip)
+        self.rl["admin_post"].add(req.ip)
+        if not self._same_origin(req):
+            raise ApiError(403, "forbidden", "api.forbidden")
+        who = self.session_caller(req)
+        by_cookie = who is not None
+        if who is None:
+            who, problem = self.editor(req)
+            if who is None:
+                return self.refused(req, problem, next_path)
+        form = self._form(req)
+        if by_cookie and not hmac.compare_digest(form.get("csrf", "").encode(),
+                                                 self._csrf(req.cookies.get(ADMIN_COOKIE, "")).encode()):
+            return self._admin_page(req, f'<p class="error" role="alert">{L(req.lang, "dir.adm_csrf")}</p>', status=403)
+        return who, form
 
     def _form(self, req) -> dict:
         ctype = req.headers.get("content-type", "").split(";")[0].strip().lower()
@@ -529,44 +603,53 @@ Disallow: /</pre>
         secure = "; Secure" if self.base.startswith("https://") else ""
         return f"{ADMIN_COOKIE}={value}; Path=/admin; Max-Age={max_age}; HttpOnly; SameSite=Strict{secure}"
 
-    def _login_form(self, req, error: str = "") -> str:
+    def _login_form(self, req, error: str = "", next_path: str = "/admin/articles") -> str:
         lang = req.lang
         err = f'<p class="error" role="alert">{esc(error)}</p>' if error else '<p class="error" role="alert"></p>'
+        nxt = next_path if next_path in NEXT_PATHS else "/admin/articles"
         return (f'<h1>{L(lang, "dir.adm_title")}</h1><section class="card" aria-labelledby="adm-login">'
                 f'<h2 id="adm-login">{L(lang, "dir.adm_login_h")}</h2>'
-                f'<form method="post" action="/admin/login"><div class="field"><label for="adm-token">{L(lang, "dir.adm_token")}</label>'
-                f'<input id="adm-token" name="token" type="password" autocomplete="current-password" maxlength="512" required></div>'
+                f'<form method="post" action="/admin/login"><input type="hidden" name="next" value="{esc(nxt)}">'
+                f'<div class="field"><label for="adm-token">{L(lang, "dir.adm_token")}</label>'
+                f'<input id="adm-token" name="token" type="password" autocomplete="current-password" maxlength="512" required'
+                f' aria-describedby="adm-token-hint"><p class="hint" id="adm-token-hint">{L(lang, "dir.adm_token_hint")}</p></div>'
                 f'{err}<button class="btn primary" type="submit">{L(lang, "dir.adm_login")}</button></form></section>')
 
-    def _disabled(self, req) -> Response:
-        return self._admin_page(req, f'<h1>{L(req.lang, "dir.adm_title")}</h1><p class="card note">{L(req.lang, "dir.adm_disabled")}</p>',
-                                status=403)
+    def admin_nav(self, lang: str) -> str:
+        return (f'<nav class="dir-adm-nav" aria-label="{L(lang, "dir.adm_nav")}"><a href="/admin/articles">'
+                f'{L(lang, "dir.adm_nav_articles")}</a> · <a href="/admin/partners">{L(lang, "dir.adm_nav_partners")}</a>'
+                f' · <a href="/admin">{L(lang, "dir.adm_nav_admin")}</a></nav>')
 
     # ------------------------------------------------------------------ editor: pages and actions
     def admin_login(self, req):
-        if not self._token():
-            return self._disabled(req)
         self.rl["admin_fail"].check(req.ip)
         if not self._same_origin(req):
             raise ApiError(403, "forbidden", "api.forbidden")
         form = self._form(req)
-        if not self.token_ok(form.get("token", "")):
-            self.rl["admin_fail"].add(req.ip)
-            return self._admin_page(req, self._login_form(req, tr(req.lang, "dir.adm_bad")), status=401)
-        return self._redirect("/admin/articles", self._cookie(self._session_value(), SESSION_SECONDS))
+        nxt = form.get("next") if form.get("next") in NEXT_PATHS else "/admin/articles"
+        g = self.gate()
+        try:
+            who = g.require_token(req, form.get("token", ""), EDITOR_SCOPE)
+        except ApiError as e:
+            if e.status == 401:
+                self.rl["admin_fail"].add(req.ip)
+                return self._admin_page(req, self._login_form(req, tr(req.lang, "dir.adm_bad"), nxt), status=401)
+            if e.status == 403:
+                return self.refused(req, "scope")
+            raise
+        g.audit(who, "editor.login", None, {"page": nxt})
+        return self._redirect(nxt, self._cookie(self._session_value(who), SESSION_SECONDS))
 
     def admin_logout(self, req):
         return self._redirect("/admin/articles", self._cookie("", 0))
 
     def admin_list(self, req):
         self.ensure()
-        if not self._token():
-            return self._disabled(req)
-        if not self.authed(req):
-            return self._admin_page(req, self._login_form(req), status=401)
+        who, problem = self.editor(req)
+        if who is None:
+            return self.refused(req, problem)
         lang = req.lang
-        raw = req.cookies.get(ADMIN_COOKIE, "")
-        csrf = self._csrf(raw) if raw else ""
+        csrf = self.csrf_for(req)
         groups = {"draft": [], "published": [], "rejected": []}
         for a in self.store.articles():
             groups.setdefault(a["status"], []).append(a)
@@ -591,8 +674,9 @@ Disallow: /</pre>
                 actions.append(f'<a class="btn small" href="/brasov/ghid/{esc(a["slug"])}">/brasov/ghid/{esc(a["slug"])}</a>')
                 actions.append(f'<form class="inline" method="post" action="/admin/articles/{aid}/unpublish">{hidden}'
                                f'<button class="btn small" type="submit">{L(lang, "dir.adm_unpublish")}</button></form>')
+            n_events = sum(1 for i in a["items"] if i.get("kind") != "partner")
             return (f'<li class="card"><h3>{esc(a["title_" + lang])} <span class="{badge[0]}">{L(lang, badge[1])}</span></h3>'
-                    f'<p class="muted">{L(lang, "dir.adm_period", p=a["period_key"])} · {L(lang, "dir.adm_items", n=len(a["items"]))}'
+                    f'<p class="muted">{L(lang, "dir.adm_period", p=a["period_key"])} · {L(lang, "dir.adm_items", n=n_events)}'
                     f' · {esc(a["updated_at"])}</p>{ai}<div class="actions">{"".join(actions)}</div></li>')
 
         def group(key, h):
@@ -607,6 +691,7 @@ Disallow: /</pre>
         done = f'<p class="msg ok" role="status">{L(lang, "dir.adm_done")}</p>' if req.query.get("done") == "1" else ""
         body = f"""
 <h1>{L(lang, 'dir.adm_title')}</h1>
+{self.admin_nav(lang)}
 {done}
 <section class="card note" aria-labelledby="adm-policy"><h2 id="adm-policy">{L(lang, 'dir.adm_policy_h')}</h2>
 <p>{L(lang, 'dir.adm_policy')}</p><p class="hint">{L(lang, 'dir.adm_cli')}</p></section>
@@ -620,34 +705,25 @@ Disallow: /</pre>
 
     def admin_preview(self, req, article_id):
         self.ensure()
-        if not self._token():
-            return self._disabled(req)
-        if not self.authed(req):
-            return self._admin_page(req, self._login_form(req), status=401)
+        who, problem = self.editor(req)
+        if who is None:
+            return self.refused(req, problem)
         art = self.store.article(id=article_id) if ID_RE.fullmatch(article_id) else None
         if art is None:
             raise ApiError(404, "not_found", "api.not_found")
         return self.app.page(req, self.render_article(req, art, preview=True), private=True)
 
     def admin_action(self, req, article_id, action):
-        if not self._token():
-            return self._disabled(req)
-        self.rl["admin_post"].check(req.ip)
-        self.rl["admin_post"].add(req.ip)
-        if not self._same_origin(req):
-            raise ApiError(403, "forbidden", "api.forbidden")
-        cookie = req.cookies.get(ADMIN_COOKIE, "")
-        by_cookie = self._session_ok(cookie)
-        if not by_cookie and not self.authed(req):
-            return self._admin_page(req, self._login_form(req), status=401)
-        form = self._form(req)
-        if by_cookie and not hmac.compare_digest(form.get("csrf", "").encode(), self._csrf(cookie).encode()):
-            return self._admin_page(req, f'<p class="error" role="alert">{L(req.lang, "dir.adm_csrf")}</p>', status=403)
+        guard = self.post_guard(req)
+        if isinstance(guard, Response):
+            return guard
+        who, form = guard
         if not ID_RE.fullmatch(article_id) or self.store.article(id=article_id) is None:
             raise ApiError(404, "not_found", "api.not_found")
         status = {"approve": "published", "unpublish": "draft", "reject": "rejected"}[action]
         editor = clean_text(form.get("editor", ""), 80) or "editor"
         self.store.set_article_status(article_id, status, editor)
+        self.gate().audit(who, f"article.{action}", article_id, {"status": status})
         log.info("article %s -> %s", article_id, status)
         return self._redirect("/admin/articles?done=1")
 

@@ -1,0 +1,57 @@
+{
+  "_comment": "Modelled on GET /v2/products (search-and-filter-products, developers.tiqets.dev, and the Postman list example). Ids, titles and prices are invented for tests.",
+  "success": true,
+  "pagination": {"total": 4, "page": 1, "page_size": 100},
+  "products": [
+    {
+      "id": "1006001",
+      "language": "en",
+      "title": "Bran Castle: Entry Ticket",
+      "tagline": "Visit the castle",
+      "summary": "Supplier text that must never be stored.",
+      "price": 15.5,
+      "prediscount_price": 15.5,
+      "discount_percentage": 0,
+      "currency": "EUR",
+      "ratings": {"average": 4.5, "total": 1081},
+      "images": [{"small": "https://aws-tiqets-cdn.imgix.net/images/content/x.jpg?w=100", "credits": "Someone"}],
+      "venue": {"id": "1", "name": "Bran Castle", "address": "Str. General Traian Mosoiu 24", "postal_code": "507025"},
+      "geolocation": {"lat": 45.5149, "lng": 25.3672},
+      "city_id": "200001",
+      "city_name": "Bran",
+      "country_name": "Romania",
+      "duration": "01:30:00",
+      "instant_ticket_delivery": true,
+      "sale_status": "available",
+      "product_url": "https://www.tiqets.com/en/bran-attractions-c200001/tickets-for-bran-castle-p1006001?partner=testpartner",
+      "product_checkout_url": "https://www.tiqets.com/en/checkout/bran-castle-p1006001/goto_checkout?partner=testpartner"
+    },
+    {
+      "id": 1006002,
+      "title": "First Romanian School Museum Ticket",
+      "price": "8",
+      "currency": "EUR",
+      "venue": {"id": "2", "name": "Prima Scoala Romaneasca"},
+      "city_name": "Brasov",
+      "duration": "00:45:00",
+      "sale_status": "available",
+      "product_url": "https://www.tiqets.com/en/brasov-attractions-c200002/tickets-for-first-school-p1006002?partner=testpartner"
+    },
+    {
+      "id": "1006003",
+      "title": "Sold out product",
+      "price": 5,
+      "currency": "EUR",
+      "sale_status": "unavailable",
+      "product_url": "https://www.tiqets.com/en/x-p1006003?partner=testpartner"
+    },
+    {
+      "id": "1006004",
+      "title": "Untracked product URL",
+      "price": 5,
+      "currency": "EUR",
+      "sale_status": "available",
+      "product_url": "https://www.tiqets.com/en/x-p1006004"
+    }
+  ]
+}

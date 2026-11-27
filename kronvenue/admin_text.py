@@ -29,6 +29,8 @@ RO = {
     "admin.err_hooks_max": "Cel mult {n} adrese webhook active.",
     # the page
     "admin.title": "Administrare platformă",
+    "admin.editor_links": "Pagini de editor (token cu dreptul content:write):",
+    "admin.nav_articles": "Articole din ghid", "admin.nav_partners": "Parteneri: produse și clicuri",
     "admin.login_h": "Token de administrare",
     "admin.login_p": "Lipește un token creat pe server cu scripts/admin.py create-token. Rămâne doar în această filă "
                      "(sessionStorage) și dispare când o închizi.",
@@ -141,6 +143,8 @@ EN = {
     "admin.err_webhook": "Webhook not found.",
     "admin.err_hooks_max": "At most {n} active webhook URLs.",
     "admin.title": "Platform admin",
+    "admin.editor_links": "Editor pages (a token with the content:write scope):",
+    "admin.nav_articles": "Guide articles", "admin.nav_partners": "Partners: products and clicks",
     "admin.login_h": "Admin token",
     "admin.login_p": "Paste a token created on the server with scripts/admin.py create-token. It stays in this tab only "
                      "(sessionStorage) and is gone when you close it.",

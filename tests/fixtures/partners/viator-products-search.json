@@ -1,0 +1,57 @@
+{
+  "_comment": "Modelled on the affiliate sample response of POST /products/search, docs.viator.com/partner-api/technical/ (ProductSearchResponse / ProductSummary). Codes, titles, prices and pid/mcid are invented for tests.",
+  "products": [
+    {
+      "productCode": "123456P1",
+      "title": "From Brasov: Bran Castle, Rasnov Fortress and Peles Castle Day Trip",
+      "description": "Long supplier text that must never be stored.",
+      "images": [{"imageSource": "SUPPLIER_PROVIDED", "caption": "Bran", "isCover": true,
+                  "variants": [{"height": 480, "width": 720, "url": "https://hare-media-cdn.tripadvisor.com/media/attractions-splice-spp-720x480/0a/00/00/01.jpg"}]}],
+      "reviews": {"sources": [{"provider": "VIATOR", "totalCount": 9, "averageRating": 5},
+                              {"provider": "TRIPADVISOR", "totalCount": 44, "averageRating": 4.5}],
+                  "totalReviews": 53, "combinedAverageRating": 4.6},
+      "duration": {"fixedDurationInMinutes": 600},
+      "confirmationType": "INSTANT",
+      "itineraryType": "STANDARD",
+      "pricing": {"summary": {"fromPrice": 69.9, "fromPriceBeforeDiscount": 75}, "currency": "EUR"},
+      "productUrl": "https://www.viator.com/tours/Brasov/Bran-Rasnov-Peles-Day-Trip/d23067-123456P1?mcid=42383&pid=P00012345&medium=api&api_version=2.0",
+      "destinations": [{"ref": "23067", "primary": true}],
+      "tags": [21972],
+      "flags": ["FREE_CANCELLATION", "LIKELY_TO_SELL_OUT"]
+    },
+    {
+      "productCode": "123456P2",
+      "title": "Brasov Old Town Walking Tour",
+      "images": [],
+      "reviews": {"sources": [], "totalReviews": 0, "combinedAverageRating": 0},
+      "duration": {"variableDurationFromMinutes": 120, "variableDurationToMinutes": 180},
+      "confirmationType": "MANUAL",
+      "pricing": {"summary": {"fromPrice": 25, "fromPriceBeforeDiscount": 25}, "currency": "EUR"},
+      "productUrl": "https://www.viator.com/tours/Brasov/Old-Town-Walk/d23067-123456P2?mcid=42383&pid=P00012345&medium=api&api_version=2.0",
+      "destinations": [{"ref": "23067", "primary": true}],
+      "flags": []
+    },
+    {
+      "productCode": "123456P3",
+      "title": "<script>alert(1)</script><img src=x onerror=alert(2)> Brasov Night Tour",
+      "duration": {"fixedDurationInMinutes": 90},
+      "pricing": {"summary": {"fromPrice": 19.995}, "currency": "EUR"},
+      "productUrl": "https://www.viator.com/tours/Brasov/Night/d23067-123456P3?mcid=42383&pid=P00012345&medium=api&api_version=2.0",
+      "flags": []
+    },
+    {
+      "productCode": "123456P4",
+      "title": "Untracked link (no pid): refused",
+      "pricing": {"summary": {"fromPrice": 10}, "currency": "EUR"},
+      "productUrl": "https://www.viator.com/tours/Brasov/x/d23067-123456P4?medium=api"
+    },
+    {
+      "productCode": "123456P5",
+      "title": "Link on another host: refused",
+      "pricing": {"summary": {"fromPrice": 10}, "currency": "EUR"},
+      "productUrl": "https://evil.example/tours?mcid=1&pid=P1"
+    },
+    {"title": "no productCode: skipped"}
+  ],
+  "totalCount": 6
+}

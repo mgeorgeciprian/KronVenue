@@ -252,9 +252,27 @@ def select(template: str, items: list[dict]) -> list[dict]:
     return items[:MAX_ITEMS]
 
 
+PARTNER_TEMPLATES = ("weekend",)   # the articles that may list partner products (tours, day trips, museums)
+PARTNER_MAX = 4
+
+
+def partner_snapshot(it: dict) -> dict | None:
+    """A partner product as an article fact (kronvenue/partners/web.article_items): title, provider, category,
+    duration, place and our /go/ link; never a price. The page draws the live row, so a hidden or expired product
+    leaves the article by itself."""
+    if not isinstance(it, dict) or it.get("kind") != "partner" or not isinstance(it.get("partner_id"), str):
+        return None
+    keys = ("kind", "partner_id", "title", "category", "provider", "source", "source_homepage", "duration_min",
+            "duration_max", "venue", "url", "starts_at", "local_date")
+    return {k: it.get(k) for k in keys}
+
+
 def build_drafts(catalog: Catalog, store, base_url: str, now: datetime, *, ai_client=None,
-                 templates=TEMPLATES, dry_run: bool = False) -> list[dict]:
-    """Make or refresh the drafts for the coming weekend and the target month. Returns one report per template."""
+                 templates=TEMPLATES, dry_run: bool = False, partner_items=None) -> list[dict]:
+    """Make or refresh the drafts for the coming weekend and the target month. Returns one report per template.
+    `partner_items` (optional): partner products added as facts to the PARTNER_TEMPLATES drafts; they never count
+    toward MIN_ITEMS and are never sent to the AI. Drafts stay drafts until an editor approves them."""
+    partners = [p for p in (partner_snapshot(i) for i in (partner_items or [])) if p][:PARTNER_MAX]
     today = tz.local_date(now)
     fri, sun = coming_weekend(today)
     y, m = target_month(today)
@@ -284,8 +302,10 @@ def build_drafts(catalog: Catalog, store, base_url: str, now: datetime, *, ai_cl
             texts.update(ai)
             intro_source = "ai"
         rep["intro"] = intro_source
+        extra = partners if template in PARTNER_TEMPLATES else []
+        rep["partners"] = len(extra)
         art = {"template": template, "period_key": period, "slug": slug, "intro_source": intro_source,
-               "items": [_item_snapshot(i, base_url) for i in items], **texts}
+               "items": [_item_snapshot(i, base_url) for i in items] + extra, **texts}
         if dry_run:
             rep["status"], rep["title"] = "dry_run", texts["title_ro"]
         else:

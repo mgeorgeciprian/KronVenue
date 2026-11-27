@@ -37,5 +37,16 @@
 .dir-admin th, .dir-admin td { text-align: left; padding: var(--s2); border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
 .dir-admin .table-wrap { overflow-x: auto; }
 
+/* partner products (kronvenue/partners/web.py): a plain card with the affiliate disclosure next to the link */
+.pp .pp-meta { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; }
+.pp .pp-facts { font-size: var(--fs-sm); }
+.pp .pp-aff, .pp-near > .pp-aff { font-size: var(--fs-sm); color: var(--muted); }
+.pp-disclosure { margin: var(--s4) 0; }
+.dir-adm-nav { margin: 0 0 var(--s4); }
+.pp-add { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--s3); align-items: end; }
+.pp-add .field { margin: 0; min-width: 0; }
+.pp-add select { display: block; width: 100%; min-height: 52px; padding: var(--s3) var(--s4); font: inherit;
+  color: var(--fg); background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field); }
+
 /* the bot page: the User-Agent and the robots.txt lines wrap on a phone */
 .dir-pre { white-space: pre-wrap; overflow-wrap: anywhere; }

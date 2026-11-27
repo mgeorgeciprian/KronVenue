@@ -48,12 +48,12 @@
     } catch (e) { return String(iso); }
   }
 
+  var KEY = 'kv_api_key';
   var store = {
     get: function (k) { try { return sessionStorage.getItem(k); } catch (e) { return null; } },
-    set: function (k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* storage blocked */ } },
-    del: function (k) { try { sessionStorage.removeItem(k); } catch (e) { /* storage blocked */ } }
+    set: function (k, v) { try { sessionStorage.setItem(k, v); } catch (e) { /* storage blocked */ } if (k === KEY) syncVenueNav(); },
+    del: function (k) { try { sessionStorage.removeItem(k); } catch (e) { /* storage blocked */ } if (k === KEY) syncVenueNav(); }
   };
-  var KEY = 'kv_api_key';
 
   /* api(path, {method, body, auth}) -> {ok, status, data}. Never throws. Server messages arrive in the page language. */
   function api(path, opts) {
@@ -153,6 +153,53 @@
       var mq = window.matchMedia('(prefers-color-scheme: dark)');
       if (mq.addEventListener) mq.addEventListener('change', syncTheme);
     }
+  }
+
+  /* venue menu (pages.venue_menu): visible only while this tab holds a venue key, and then it replaces the three direct venue
+     links so the header fits at 320px. A disclosure: the button's aria-expanded says whether the panel is open; Escape closes it
+     (focus back on the button), so does a click or a focus move outside. Without a key the header is the public one. */
+  var vmenu = $('venue-menu'), vbtn = $('venue-menu-btn'), vpanel = $('venue-menu-panel'), stationAsked = false;
+  var VENUE_DIRECT = 'header.site nav > a[href="/dashboard"], header.site nav > a[href="/settings"], header.site nav > a[href="/scan/"]';
+  function menuOpen() { return !!vbtn && vbtn.getAttribute('aria-expanded') === 'true'; }
+  function setMenu(open, focusButton) {
+    if (!vbtn || !vpanel) return;
+    vbtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    vpanel.hidden = !open;
+    if (open) stationLink();
+    else if (focusButton) vbtn.focus();
+  }
+  function stationLink() {   /* the station page asks for the venue id: fill it in once, the way the settings page link does */
+    var a = vpanel.querySelector('a[href="/station/"]');
+    if (stationAsked || !a) return;
+    stationAsked = true;
+    api('/api/venues/me', { auth: true }).then(function (r) {
+      var id = r.ok && r.data ? String(r.data.venue_id || '') : '';
+      if (/^[A-Za-z0-9-]{1,64}$/.test(id)) a.setAttribute('href', '/station/?venue=' + encodeURIComponent(id));
+    });
+  }
+  function syncVenueNav() {
+    if (!vmenu) return;
+    var on = !!store.get(KEY);
+    vmenu.hidden = !on;
+    Array.prototype.forEach.call(document.querySelectorAll(VENUE_DIRECT), function (a) { a.hidden = on; });
+    if (!on) setMenu(false, false);
+  }
+  if (vmenu && vbtn && vpanel) {
+    vbtn.addEventListener('click', function () { setMenu(!menuOpen(), false); });
+    document.addEventListener('keydown', function (ev) {
+      if ((ev.key === 'Escape' || ev.key === 'Esc') && menuOpen()) {
+        ev.preventDefault();
+        setMenu(false, vmenu.contains(document.activeElement));
+      }
+    });
+    document.addEventListener('click', function (ev) { if (menuOpen() && !vmenu.contains(ev.target)) setMenu(false, false); });
+    vmenu.addEventListener('focusout', function (ev) {
+      if (menuOpen() && ev.relatedTarget && !vmenu.contains(ev.relatedTarget)) setMenu(false, false);
+    });
+    Array.prototype.forEach.call(vpanel.querySelectorAll('a[href]'), function (a) {   /* the page you are on */
+      if (a.getAttribute('href') === location.pathname) { a.setAttribute('aria-current', 'page'); vbtn.setAttribute('data-current', 'true'); }
+    });
+    syncVenueNav();
   }
 
   window.KV = { lang: lang, t: t, $: $, money: money, when: when, store: store, KEY: KEY, api: api, errMsg: errMsg, copy: copy, randomId: randomId, h: h,

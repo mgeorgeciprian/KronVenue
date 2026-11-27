@@ -67,6 +67,39 @@ def fmt_when(iso: str, lang: str = "ro") -> str:
 
 # --------------------------------------------------------------------------- layout
 
+# The venue menu of the header: (group heading, ((href or None for a hint, label key, second-line key), ...)).
+# Every page has it in the markup, `hidden`; common.js shows it only while the tab holds a venue key (sessionStorage) and
+# then hides the three direct venue links of the nav (VENUE_DIRECT), so the header fits at 320px. Visitors without a key
+# (and without JavaScript) get exactly the old header, markup included.
+VENUE_MENU = (
+    ("nav.vm_manage", (("/dashboard", "nav.vm_dashboard", "nav.vm_dashboard_sub"),
+                       ("/settings", "nav.vm_settings", "nav.vm_settings_sub"),
+                       ("/site", "nav.vm_site", "nav.vm_site_sub"),
+                       ("/prices", "nav.vm_prices", "nav.vm_prices_sub"),
+                       ("/members", "nav.vm_members", "nav.vm_members_sub"),
+                       (None, "nav.vm_hall", "nav.vm_hall_hint"))),
+    ("nav.vm_devices", (("/scan/", "nav.vm_scan", "nav.vm_scan_sub"),
+                        ("/pos/", "nav.vm_pos", "nav.vm_pos_sub"),
+                        ("/station/", "nav.vm_station", "nav.vm_station_sub"))),
+    ("nav.vm_public", (("/brasov/evenimente", "nav.vm_guide", "nav.vm_guide_sub"),)),
+)
+
+
+def venue_menu(lang: str) -> str:
+    """A disclosure (button with aria-expanded + panel), driven by common.js: Escape and a click or focus outside close it."""
+    groups = []
+    for i, (head, items) in enumerate(VENUE_MENU, 1):
+        rows = []
+        for href, label, sub in items:
+            inner = f'<span class="vm-label">{L(lang, label)}</span><span class="vm-sub">{L(lang, sub)}</span>'
+            rows.append(f'<li class="vm-hint">{inner}</li>' if href is None else f'<li><a href="{esc(href)}">{inner}</a></li>')
+        groups.append(f'<p class="vm-h" id="vm-h{i}">{L(lang, head)}</p><ul aria-labelledby="vm-h{i}">{"".join(rows)}</ul>')
+    return (f'<div class="vmenu" id="venue-menu" hidden>'
+            f'<button type="button" class="vmenu-btn" id="venue-menu-btn" aria-expanded="false" aria-controls="venue-menu-panel">'
+            f'{L(lang, "nav.vm_button")}<span class="vm-caret" aria-hidden="true"></span></button>'
+            f'<div class="vmenu-panel" id="venue-menu-panel" hidden>{"".join(groups)}</div></div>')
+
+
 def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noindex: bool = False,
            page: str = "", styles=(), head: str = "", brand: dict | None = None) -> str:
     """`title` is raw text (escaped here once). `styles` are extra stylesheets from /static/ (seatmap.css).
@@ -109,6 +142,7 @@ def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noin
       <a href="/dashboard">{L(lang, 'nav.dash')}</a>
       <a href="/settings">{L(lang, 'ui.nav_settings')}</a>
       <a href="/scan/">{L(lang, 'nav.scan')}</a>
+      {venue_menu(lang)}
       <button type="button" id="theme-toggle" class="theme" hidden aria-pressed="false" aria-label="{L(lang, 'ui.theme')}"><span aria-hidden="true"></span></button>
       <a id="lang-toggle" class="lang" href="?lang={esc(other)}" data-lang="{esc(other)}" hreflang="{esc(other)}" lang="{esc(other)}" aria-label="{L(lang, 'lang.switch_label')}">{L(lang, 'lang.switch')}</a>
     </nav>
@@ -324,8 +358,11 @@ def start_page(lang: str) -> str:
 
 # --------------------------------------------------------------------------- public event page
 
-def _seat_price_text(lang: str, prices: dict) -> str:
-    """Price line of a seated event: one price, 'from X' when seat types differ, 'Free' when all are free."""
+def _seat_price_text(lang: str, prices: dict, card: dict | None = None) -> str:
+    """Price line of a seated event: one price, 'from X' when seat types (or, with a price card, categories) differ,
+    'Free' when all are free."""
+    if card:   # every category of every seat type, as the checkout prices it
+        prices = {f"{t}:{k}": p for t, v in card["seat_types"].items() for k, p in v["prices"].items()}
     lo, hi = min(prices.values(), default=0), max(prices.values(), default=0)
     if hi == 0:
         return L(lang, "common.free")
@@ -367,7 +404,7 @@ def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, sea
     free = ev["price_bani"] == 0 and not seated
     v = ev.get("venue") or {}
     place = ", ".join(x for x in (v.get("name"), v.get("address"), v.get("city")) if x)
-    price_txt = (_seat_price_text(lang, seating["prices"]) if seated
+    price_txt = (_seat_price_text(lang, seating["prices"], seating.get("pricing")) if seated
                  else L(lang, "common.free") if free else esc(money(ev["price_bani"], lang)))
     badge = f'<span class="badge">{L(lang, "event.private_badge")}</span>' if ev["visibility"] == "private" else ""
     qdata = esc(json.dumps([[q["subtotal_bani"], q["buyer_fee_bani"], q["total_bani"]] for q in quotes]))
@@ -549,6 +586,11 @@ def dashboard_page(lang: str) -> str:
 <div id="board" hidden>
   <p class="right"><a class="btn small" href="/site">{L(lang, 'wl.dash_link')}</a> <a class="btn small" href="/prices">{L(lang, 'price.nav_prices')}</a> <a class="btn small" href="/members">{L(lang, 'price.nav_members')}</a> <button class="btn small" type="button" id="logout">{L(lang, 'dash.logout')}</button></p>
   <div class="grid3" id="totals"></div>
+  <section class="card pay-issues" id="pay-issues" aria-labelledby="pay-issues-h" hidden>
+    <h2 id="pay-issues-h">{L(lang, 'dash.pay_issues_h', n=0)}</h2>
+    <p>{L(lang, 'dash.pay_issues_p')}</p>
+    <ul class="plain" id="pay-issues-list"></ul>
+  </section>
   <h2>{L(lang, 'dash.events')}</h2>
   <p id="none" class="muted" hidden>{L(lang, 'dash.none')} <a href="/start">{L(lang, 'dash.new')}</a></p>
   <ul class="list" id="events"></ul>
@@ -668,3 +710,35 @@ _UI_EN = {
 }
 if "ui.theme" not in i18n.RO:      # a reload of this module must not register twice
     i18n.register("ui.", _UI_RO, _UI_EN)
+
+# The venue menu of the header (VENUE_MENU above). The older nav.* keys live in i18n.py; these are new ones.
+_NAV_RO = {
+    "nav.vm_button": "Locația mea",
+    "nav.vm_manage": "Administrare", "nav.vm_devices": "La intrare și la bar", "nav.vm_public": "Public",
+    "nav.vm_dashboard": "Panou", "nav.vm_dashboard_sub": "Evenimente, vânzări, coduri de intrare",
+    "nav.vm_settings": "Setări", "nav.vm_settings_sub": "Pachete, merch, stații",
+    "nav.vm_site": "Site și brand", "nav.vm_site_sub": "Pagina locației, white label",
+    "nav.vm_prices": "Prețuri", "nav.vm_prices_sub": "Carduri de preț și categorii de bilete",
+    "nav.vm_members": "Membri", "nav.vm_members_sub": "Programul de fidelitate",
+    "nav.vm_hall": "Proiectarea sălii", "nav.vm_hall_hint": "Se deschide din rândul evenimentului, în Panou.",
+    "nav.vm_scan": "Scanner", "nav.vm_scan_sub": "Biletele la intrare",
+    "nav.vm_pos": "Casa (POS)", "nav.vm_pos_sub": "Vânzări la ușă: bilete, merch, bar",
+    "nav.vm_station": "Stație", "nav.vm_station_sub": "Vouchere la bar și la masa de merch",
+    "nav.vm_guide": "Ghid Brașov", "nav.vm_guide_sub": "Evenimentele din oraș",
+}
+_NAV_EN = {
+    "nav.vm_button": "My venue",
+    "nav.vm_manage": "Manage", "nav.vm_devices": "At the door and the bar", "nav.vm_public": "Public",
+    "nav.vm_dashboard": "Dashboard", "nav.vm_dashboard_sub": "Events, sales, door codes",
+    "nav.vm_settings": "Settings", "nav.vm_settings_sub": "Bundles, merch, stations",
+    "nav.vm_site": "Site and brand", "nav.vm_site_sub": "The venue page, white label",
+    "nav.vm_prices": "Prices", "nav.vm_prices_sub": "Price cards and ticket categories",
+    "nav.vm_members": "Members", "nav.vm_members_sub": "The loyalty programme",
+    "nav.vm_hall": "Hall designer", "nav.vm_hall_hint": "Open it from the event's row on the Dashboard.",
+    "nav.vm_scan": "Scanner", "nav.vm_scan_sub": "Tickets at the door",
+    "nav.vm_pos": "Till (POS)", "nav.vm_pos_sub": "Door sales: tickets, merch, bar",
+    "nav.vm_station": "Station", "nav.vm_station_sub": "Vouchers at the bar and the merch table",
+    "nav.vm_guide": "Brașov guide", "nav.vm_guide_sub": "Events in town",
+}
+if "nav.vm_button" not in i18n.RO:
+    i18n.register("nav.", _NAV_RO, _NAV_EN)

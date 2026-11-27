@@ -8,6 +8,7 @@ must be paid; a refunded, voided, unpaid or foreign ticket is a plain 404):
   GET /t/<order>/wallet/apple/<ticket>.pkpass   signed Apple Wallet pass for one ticket
   GET /t/<order>/wallet/google/<ticket>         302 to https://pay.google.com/gp/v/save/<JWT>
   GET /t/<order>/calendar.ics                   RFC 5545 calendar file for the event (no account, no credentials)
+  GET /api/orders/<order>/links                 the same links as JSON for integrators (in /api/openapi.json)
 
 NOTHING HERE HAS BEEN TESTED AGAINST REAL APPLE OR GOOGLE SERVICES. The tests check the structure of what is produced and
 that the cryptographic signatures verify with the openssl command line. The pass and JWT field names below follow the
@@ -63,7 +64,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from . import i18n, pages
-from .api import ApiError, RateLimiter, Response
+from .api import ApiError, RateLimiter, Response, json_response
 from .engine import EngineError
 
 log = logging.getLogger("kronvenue.wallet")
@@ -863,6 +864,26 @@ class Wallet:
             ("Content-Disposition", 'inline; filename="kronvenue-event.ics"'), ("Cache-Control", "no-store"),
             ("X-Robots-Tag", "noindex, nofollow")])
 
+    # ------------------------------------------------------------------ the links as JSON (integrators)
+    def links(self, req, order_id: str) -> Response:
+        """GET /api/orders/<order>/links: what the ticket page links to, for an integrator's own ticket screen. The ticket
+        page always; the calendar file once the order is paid and has a valid ticket; per valid ticket the Add to Wallet
+        links of the providers that are configured (null otherwise, and null for a ticket already scanned, like the
+        buttons). The order id is the bearer secret, exactly like /t/<order>. Unknown order: 404."""
+        try:
+            order = self.app.engine.get_order(order_id)
+        except EngineError:
+            raise ApiError(404, "not_found", "api.not_found") from None
+        base, oid = self.app.base_url, order["id"]
+        live = [t for t in order.get("tickets", []) if not t["void"]] if order["status"] == "paid" else []
+        apple, google = self.apple() is not None, self.google() is not None
+        tickets = [{"ticket_id": t["id"],
+                    "apple_wallet": f"{base}/t/{oid}/wallet/apple/{t['id']}.pkpass" if apple and not t["used_at"] else None,
+                    "google_wallet": f"{base}/t/{oid}/wallet/google/{t['id']}" if google and not t["used_at"] else None}
+                   for t in live]
+        return json_response({"order_id": oid, "status": order["status"], "ticket_page": f"{base}/t/{oid}",
+                              "calendar": f"{base}/t/{oid}/calendar.ics" if live else None, "tickets": tickets})
+
     # ------------------------------------------------------------------ the ticket page
     def ticket_hook(self, lang: str, order: dict, event: dict | None) -> dict:
         """What the ticket page adds: wallet buttons under each valid ticket (only for a provider that is ready), and
@@ -907,4 +928,5 @@ def routes(app):
         ("GET", rf"/t/{ID}/wallet/apple/{ID}\.pkpass", wallet.apple_pass),
         ("GET", rf"/t/{ID}/wallet/google/{ID}", wallet.google_save),
         ("GET", rf"/t/{ID}/calendar\.ics", wallet.calendar),
+        ("GET", rf"/api/orders/{ID}/links", wallet.links),
     ]

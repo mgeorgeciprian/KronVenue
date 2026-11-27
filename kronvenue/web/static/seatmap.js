@@ -46,10 +46,36 @@
   function seatName(s) { return t('seat.label', { row: s.row, number: s.number }); }
   function typeName(s) { return t('seat.type_' + s.type); }
   function uiState(s) { return selected.indexOf(s.id) >= 0 ? 'selected' : s.status; }
+
+  /* Prices. Without a price card every seat has its one price. With a card (data.pricing, from the server) a seat costs its
+     category's price plus the seat's own difference to a standard seat (VIP surcharge, wheelchair space): the map shows the
+     server's numbers per category, "from X" where categories differ, and the difference apart, as the checkout charges. */
+  function cardFor(type) { var p = data && data.pricing; return (p && p.seat_types && p.seat_types[type]) || null; }
+  function catLabel(c) { return (KV.lang === 'en' ? c.label_en : c.label_ro) || c.label_ro || c.key; }
+  function diffText(type) {
+    var st = cardFor(type);
+    if (!st || !st.surcharge_bani) return '';
+    return t('seat.js_diff_' + type, { sign: st.surcharge_bani > 0 ? '+' : '-', amount: KV.money(Math.abs(st.surcharge_bani)) });
+  }
+  function withDiff(text, type) { var d = diffText(type); return d ? text + ' (' + d + ')' : text; }
+  function priceText(s) {                          /* one price, or "from X" when the categories cost different amounts */
+    var st = cardFor(s.type);
+    if (!st) return KV.money(s.price_bani);
+    var all = Object.keys(st.prices).map(function (k) { return st.prices[k]; });
+    var one = all.every(function (p) { return p === st.from_bani; });
+    return withDiff(one ? KV.money(st.from_bani) : t('seat.price_from', { price: KV.money(st.from_bani) }), s.type);
+  }
+  function categoryPrices(s) {                     /* every category with its price for this seat */
+    var st = cardFor(s.type);
+    if (!st) return KV.money(s.price_bani);
+    return withDiff(data.pricing.categories.map(function (c) {
+      return t('seat.js_cat_price', { label: catLabel(c), price: KV.money(st.prices[c.key]) });
+    }).join(', '), s.type);
+  }
   function describe(s) {
     var parts = [seatName(s)];
     if (s.type !== 'standard') parts.push(typeName(s));
-    parts.push(KV.money(s.price_bani));
+    parts.push(priceText(s));
     parts.push(t('seat.st_' + uiState(s)));
     return parts.join(', ');
   }
@@ -97,6 +123,14 @@
     g.setAttribute('aria-checked', st === 'selected' ? 'true' : 'false');
     g.setAttribute('aria-disabled', (st === 'held' || st === 'sold' || locked) ? 'true' : 'false');
     g.setAttribute('aria-label', describe(s));
+    /* the same words as a hover tooltip: an SVG title inside the drawing, which is aria-hidden so it is not read twice */
+    if (!entry.tip) {
+      var body = g.firstChild;
+      entry.tip = el('title', {});
+      body.setAttribute('aria-hidden', 'true');
+      body.insertBefore(entry.tip, body.firstChild);
+    }
+    entry.tip.textContent = describe(s);
   }
 
   function rowLabelNode(first, last, label) {
@@ -178,8 +212,9 @@
     ];
     ['standard', 'vip', 'wheelchair'].forEach(function (ty) {
       if (prices[ty] === undefined) return;
-      if (ty === 'standard' && prices.vip === undefined && prices.wheelchair === undefined) return;
-      items.push({ s: { type: ty, status: 'available' }, text: t('seat.type_' + ty) + ' - ' + KV.money(prices[ty]) });
+      if (ty === 'standard' && prices.vip === undefined && prices.wheelchair === undefined && !data.pricing) return;
+      items.push({ s: { type: ty, status: 'available' }, text: t('seat.type_' + ty) + ' - ' +
+        (cardFor(ty) ? priceText({ type: ty }) : KV.money(prices[ty])) });
     });
     items.forEach(function (it) {
       var cls = it.s.sel ? 'selected' : it.s.status;
@@ -207,7 +242,7 @@
     selected.slice().sort(bySeatOrder).forEach(function (id) {
       var s = seats[id].s, li = document.createElement('li');
       var name = document.createElement('span');
-      name.textContent = seatName(s) + (s.type !== 'standard' ? ' (' + typeName(s) + ')' : '') + ' - ' + KV.money(s.price_bani);
+      name.textContent = seatName(s) + (s.type !== 'standard' ? ' (' + typeName(s) + ')' : '') + ' - ' + categoryPrices(s);
       li.appendChild(name);
       if (!locked) {
         var btn = document.createElement('button');
@@ -344,6 +379,8 @@
   window.KV_SEATS = {
     selected: function () { return selected.slice(); },
     quote: function () { return quoteVal; },                   /* [subtotal, fee, total] in bani, or null while unknown */
+    /* price cards: what each category costs on this seat ({surcharge_bani, prices: {category: bani}, ...}) or null */
+    pricing: function (id) { return seats[id] ? cardFor(seats[id].s.type) : null; },
     onChange: function (fn) { listeners.push(fn); },
     refresh: function () { return load(); },
     focus: function () { if (focusId && seats[focusId]) seats[focusId].g.focus(); },

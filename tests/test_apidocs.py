@@ -46,35 +46,42 @@ from kronvenue.engine import Engine  # noqa: E402
 
 # Extension modules whose /api/ routes are NOT the ticketing API (module -> reason). Routes of ext_seating must be
 # documented; a module that is in neither place fails test_every_extension_api_route_is_documented_or_classified.
-DOCUMENTED_EXTENSIONS = {"kronvenue.ext_seating"}
+DOCUMENTED_EXTENSIONS = {"kronvenue.ext_seating", "kronvenue.ext_wallet"}
 OTHER_EXTENSIONS = {
     "kronvenue.ext_pos": "point-of-sale module: its own API for venue staff devices, not the ticketing API",
     "kronvenue.ext_sites": "white-label venue sites: its own API for site settings, not the ticketing API",
     "kronvenue.ext_apidocs": "this documentation (the OpenAPI file does not describe itself)",
-    "kronvenue.ext_posters": "event posters and photo galleries: venue image management and the public image routes, "
-                             "not part of the ticketing contract; tested in tests/test_posters.py",
     "kronvenue.ext_buyer": "venue-only attendee list: personal data (names, emails, phones), not part of the public "
                            "integrator contract; tested in tests/test_buyer.py",
     "kronvenue.ext_hall": "the hall designer of the venue panel: a layout preview and the list of the venue's halls, for "
                           "the browser page /hall/ (saving a layout uses the documented layout routes); tested in "
                           "tests/test_hall.py",
-    "kronvenue.ext_bundles": "merch with variants, bundles and vouchers: the venue's settings API and the buyer picker of the "
-                             "browser pages, not part of the integrator contract yet (no OpenAPI entries until the shapes "
-                             "settle); tested in tests/test_bundles.py",
     "kronvenue.ext_stations": "bar and merch stations that redeem voucher QR codes: a device login for venue staff, like the "
                               "POS, not the ticketing API; tested in tests/test_stations.py",
-    "kronvenue.ext_consent": "marketing consent: the venue-only audience of buyers who opted in (personal data), its "
-                             "settings, and the checkout wrapper that stores the two optional opt-in flags after a sale; not "
-                             "part of the integrator contract yet; tested in tests/test_consent.py",
+    "kronvenue.ext_consent": "marketing consent: the venue-only audience of buyers who opted in (personal data) and its "
+                             "settings; its checkout wrapper is the documented createCheckout (the optional `marketing_*` "
+                             "fields are in CheckoutRequest); tested in tests/test_consent.py",
     "kronvenue.ext_admin": "admin API, documented in docs/ADMIN-API.md (the platform owner's superuser tokens, not venue "
                            "keys; it also wraps the three venue routes that create a venue or complete its onboarding, "
                            "to queue the CRM webhooks); tested in tests/test_admin.py",
-    "kronvenue.ext_prices": "price cards and ticket categories: the venue's card editor, holiday list and event format, the "
-                            "buyer's category quote, and the checkout wrapper for `categories` / `member_token` (a body without "
-                            "them goes on untouched); not part of the integrator contract yet; tested in tests/test_prices.py",
-    "kronvenue.ext_members": "the venue's loyalty programme and member list (personal data) and the buyer's one-time-code "
-                             "member check; not part of the integrator contract; tested in tests/test_members.py",
 }
+# Modules whose buyer-facing routes are documented (ext_apidocs.EXT_OPS) and whose other /api/ routes are venue tools.
+# Every route of these modules under a BUYER_PREFIXES path must be in the OpenAPI file; the rest is allowed for the reason.
+PARTLY_DOCUMENTED = {
+    "kronvenue.ext_posters": "the venue's image management (upload, order, alternative text, delete) is the dashboard's own "
+                             "API, with the venue key; the public image list is documented; tested in tests/test_posters.py",
+    "kronvenue.ext_bundles": "the venue's settings API (/api/merch/*, /api/bundles/*, the pack overview, the age limit of an "
+                             "event under /api/age/events) is for the /settings and dashboard pages; the buyer's catalogue, "
+                             "quote, checkout lines and vouchers are documented; tested in tests/test_bundles.py",
+    "kronvenue.ext_prices": "the venue's price-card editor, template, preview grid, holiday list, event format and the "
+                            "venue-only price preview of an event (/api/events/{id}/price-preview needs the venue key, it "
+                            "is not public) are for the /prices page; the buyer's categories and quote are documented; "
+                            "tested in tests/test_prices.py",
+    "kronvenue.ext_members": "the venue's loyalty programme and member list (personal data, import and export) are for the "
+                             "/members page; the buyer's two-step member check is documented; tested in "
+                             "tests/test_members.py",
+}
+BUYER_PREFIXES = ("/api/public/", "/api/orders/", "/api/checkout")
 
 EXCLUDED = {
     ("GET", "/"): "HTML landing page",
@@ -487,6 +494,8 @@ class OpenApiDocument(Docs):
         builtin = self.app._routes()
         seating = {(m, p) for _id, m, p, _a in ext_apidocs.SEAT_OPS}
         base = {(m, p) for _id, m, p, _a in ext_apidocs.BASE_OPS}
+        ext = {(m, p): mod for _id, m, p, _a, mod in ext_apidocs.EXT_OPS}
+        self.assertEqual(len(ext_apidocs.ext_ops(self.app)), len(ext_apidocs.EXT_OPS), "the full app serves them all")
         for path, method, _op in operations(s):
             sample = _sample(path)
             hits = [r for r in builtin if r[0] == method and r[1].fullmatch(sample)]
@@ -494,10 +503,13 @@ class OpenApiDocument(Docs):
             self.assertTrue(served, f"{method} {path} is documented but the app does not serve it")
             if (method, path) in base:   # the base API must stay a built-in route (extensions may only wrap it)
                 self.assertEqual(len(hits), 1, f"{method} {path} is documented but is not a built-in route")
-            else:                        # the seating API must be served by ext_seating
-                self.assertIn((method, path), seating, f"{method} {path} is in no operation table")
+            elif (method, path) in seating:   # the seating API must be served by ext_seating
                 self.assertEqual(hits, [])
                 self.assertEqual(served[0][2].__module__, "kronvenue.ext_seating", f"{method} {path}")
+            else:                        # a buyer route of another extension: served by the module its row names
+                self.assertIn((method, path), ext, f"{method} {path} is in no operation table")
+                self.assertEqual(hits, [])
+                self.assertEqual(served[0][2].__module__, ext[(method, path)], f"{method} {path}")
             r = self.req(method, sample)
             self.assertNotEqual(r.status, 405, f"{method} {path} answers 405 Method Not Allowed")
             self.assertIn("application/json", r.headers["content-type"], f"{method} {path}")
@@ -510,7 +522,7 @@ class OpenApiDocument(Docs):
         for path, method, _op in operations(s):
             first = next(r for r in self.app.routes if r[0] == method and r[1].fullmatch(_sample(path)))
             documented.add((method, first[1].pattern))
-        seen_modules = set()
+        seen_modules, partly_documented = set(), set()
         for method, rx, handler in self.app.routes:
             mod = getattr(handler, "__module__", "")
             if not rx.pattern.startswith("/api/") or mod == "kronvenue.api":
@@ -519,13 +531,21 @@ class OpenApiDocument(Docs):
             if mod in DOCUMENTED_EXTENSIONS:
                 self.assertIn((method, rx.pattern), documented,
                               f"{method} {rx.pattern} ({mod}) is not documented in /api/openapi.json")
+            elif mod in PARTLY_DOCUMENTED:
+                if (method, rx.pattern) in documented:
+                    partly_documented.add(mod)
+                else:   # a venue tool; a buyer-facing route of such a module must be documented
+                    self.assertFalse(rx.pattern.startswith(BUYER_PREFIXES),
+                                     f"{method} {rx.pattern} ({mod}) is a buyer route: document it in ext_apidocs.EXT_OPS")
             else:
                 self.assertIn(mod, OTHER_EXTENSIONS, f"{method} {rx.pattern}: extension module {mod} is unclassified: "
                               "document its routes in ext_apidocs.py or add the module to OTHER_EXTENSIONS")
-        for mod, why in OTHER_EXTENSIONS.items():
+        for mod, why in {**OTHER_EXTENSIONS, **PARTLY_DOCUMENTED}.items():
             self.assertTrue(why.strip(), mod)
+        self.assertFalse(set(OTHER_EXTENSIONS) & set(PARTLY_DOCUMENTED))
+        self.assertEqual(partly_documented, set(PARTLY_DOCUMENTED), "a partly documented module documents something")
         self.assertIn("kronvenue.ext_seating", seen_modules)
-        self.assertTrue(seen_modules - DOCUMENTED_EXTENSIONS <= set(OTHER_EXTENSIONS))
+        self.assertTrue(seen_modules - DOCUMENTED_EXTENSIONS <= set(OTHER_EXTENSIONS) | set(PARTLY_DOCUMENTED))
 
     def test_every_builtin_route_is_documented_or_excluded_with_a_reason(self):
         s = self.spec()
@@ -602,6 +622,21 @@ class OpenApiDocument(Docs):
         # ext_seating answers 409 seat_taken with a hand-built JSON body: {"error": "seat_taken", ...}, 409)
         pairs |= {(int(st), code) for code, st in re.findall(r'\{"error": "([a-z_]+)"[^}]*\}, (\d{3})\)',
                                                               inspect.getsource(ext_seating))}
+        # the documented buyer routes of other extensions (ext_apidocs.EXT_OPS) add codes; each must be in their source
+        from kronvenue import age, ext_bundles, ext_members, ext_prices
+        evidence = {
+            (400, "age_required"): [(age, r'AgeError\("age_required"'),
+                                    (ext_bundles, r'ApiError\(400, e\.code, e\.key')],
+            (400, "member_token"): [(ext_prices, r'ApiError\(400, "member_token"')],
+            (400, "code_wrong"): [(ext_members, r'f"code_\{res\[.reason.\]\}"'), (ext_members, r'"wrong":')],
+            (400, "code_expired"): [(ext_members, r'f"code_\{res\[.reason.\]\}"'), (ext_members, r'"expired":')],
+            (400, "code_attempts"): [(ext_members, r'f"code_\{res\[.reason.\]\}"'), (ext_members, r'"attempts":')],
+        }
+        for pair, proofs in evidence.items():
+            for mod, rx in proofs:
+                self.assertRegex(inspect.getsource(mod), rx, f"{pair}: no longer in {mod.__name__}")
+            pairs.add(pair)
+        self.assertEqual({(int(r[1]), r[0]) for r in ext_apidocs.EXT_ERROR_ROWS}, set(evidence))
         documented = {(int(status), code) for code, status, _t, _r in ext_apidocs.error_rows(self.app)}
         self.assertEqual(sorted(pairs - documented), [], "error codes the app can return but the docs table lacks")
         self.assertEqual(sorted(documented - pairs - {(500, "server_error")}), [], "documented but not in the source")
@@ -1103,7 +1138,8 @@ class SeatingDocs(SeatedCase):
             sch.resolve(ref)
         self.assertEqual(set(self.doc["components"]["schemas"]) - set(spec["components"]["schemas"]),
                          {"OrderSeat", "QuoteSeat", "SeatPrices", "SeatSummary", "SeatLayoutParams", "SeatLayoutInfo",
-                          "SeatMapSeat", "SeatMap", "LayoutRequest", "LayoutAttached", "LayoutRemoved", "SeatQuote"})
+                          "SeatMapSeat", "SeatMap", "LayoutRequest", "LayoutAttached", "LayoutRemoved", "SeatQuote",
+                          "SeatPricing"} | set(ext_apidocs.EXTRA_SCHEMAS))
         self.assertNotIn("seat_taken", spec["components"]["schemas"]["Error"]["properties"]["error"]["enum"])
         self.assertIn("seat_taken", self.doc["components"]["schemas"]["Error"]["properties"]["error"]["enum"])
         self.assertNotIn("seat_map", spec["x-rate-limits"])

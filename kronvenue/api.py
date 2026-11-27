@@ -764,8 +764,12 @@ class App:
                  "remaining": r["remaining"], "gross_bani": r["gross_bani"], "buyer_fees_bani": r["buyer_fees_bani"],
                  "commission_bani": r["commission_bani"], "refund_due_orders": r.get("refund_due_orders", 0)}
                 for r in d["events"]]
+        issues = self.engine.payment_issues(vid, status="open", limit=50)   # second payments on paid orders: refund by hand
+        keep = ("id", "created_at", "order_id", "event_id", "event_title", "psp_ref", "amount_bani", "order_total_bani")
         return json_response({"venue": self.venue_view(self.engine.get_venue(vid)), "events": rows,
-                              "month_tickets": d["month_tickets"], "month_total_due_bani": d["month_total_due_bani"]})
+                              "month_tickets": d["month_tickets"], "month_total_due_bani": d["month_total_due_bani"],
+                              "payment_issues": {"open": issues["open"],
+                                                 "items": [{k: x[k] for k in keep} for x in issues["items"]]}})
 
     # ------------------------------------------------------------------ REST: events
     def api_create_event(self, req):

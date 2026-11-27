@@ -980,14 +980,18 @@ class ArticleAndAdminTests(WebCase):
         self.now += 9 * 3600   # the session expires
         self.assertEqual(self.get("/admin/articles", headers=h).status, 401)
 
-    def test_admin_is_off_without_a_strong_token(self):
+    def test_a_weak_env_token_is_never_accepted(self):
+        # The page now signs in with admin_auth tokens (scope content:write, tests/test_partners.py); the legacy env
+        # token still works, but an empty or short one never does.
         for token in ("", "short"):
             app = api.create_app(self.engine, env={"KRONVENUE_ADMIN_TOKEN": token}, base_url=BASE)
             r = call(app, "GET", "/admin/articles")
-            self.assertEqual(r.status, 403)
-            self.assertIn("KRONVENUE_ADMIN_TOKEN", r.text)
+            self.assertEqual(r.status, 401)
+            self.assertIn('name="token"', r.text)
+            self.assertIn("content:write", r.text)
             self.assertEqual(call(app, "POST", "/admin/login", raw=b"token=short",
-                                  ctype="application/x-www-form-urlencoded").status, 403)
+                                  ctype="application/x-www-form-urlencoded").status, 401)
+            self.assertEqual(call(app, "GET", "/admin/articles", headers={"Authorization": "Bearer short"}).status, 401)
 
     def test_ai_intro_is_used_only_when_it_adds_no_facts(self):
         good = {"intro_ro": "Weekend cu teatru, operă și concerte în Brașov.", "intro_en": "A weekend of theatre, opera and concerts in Brașov.",

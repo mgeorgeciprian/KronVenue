@@ -98,8 +98,63 @@ def seating_on(app) -> bool:
     return any(m == "POST" and rx.fullmatch("/api/events/x/layout") for m, rx, _h in app.routes)
 
 
+# Buyer- and integrator-facing routes of other extensions, documented when the app serves them; the last item names the
+# module that must answer the path (tests/test_apidocs.py checks it). Their venue-admin routes (settings, editors, member
+# lists, the venue-only price preview) are not part of the integrator contract: tests/test_apidocs.py lists why.
+EXT_OPS = [
+    ("listEventImages", "GET", "/api/public/events/{event_id}/images", "none", "kronvenue.ext_posters"),
+    ("listEventBundles", "GET", "/api/public/events/{event_id}/bundles", "none", "kronvenue.ext_bundles"),
+    ("quoteBundles", "POST", "/api/public/events/{event_id}/bundle-quote", "none", "kronvenue.ext_bundles"),
+    ("listOrderVouchers", "GET", "/api/orders/{order_id}/vouchers", "none", "kronvenue.ext_bundles"),
+    ("listEventPrices", "GET", "/api/public/events/{event_id}/prices", "none", "kronvenue.ext_prices"),
+    ("quotePrices", "POST", "/api/public/events/{event_id}/price-quote", "none", "kronvenue.ext_prices"),
+    ("startMemberCheck", "POST", "/api/public/events/{event_id}/member/start", "none", "kronvenue.ext_members"),
+    ("verifyMemberCheck", "POST", "/api/public/events/{event_id}/member/verify", "none", "kronvenue.ext_members"),
+    ("getOrderLinks", "GET", "/api/orders/{order_id}/links", "none", "kronvenue.ext_wallet"),
+]
+# error codes these routes add (code, status, text key, retry key, the operation that brings it)
+EXT_ERROR_ROWS = [
+    ("age_required", "400", "docs.er_age_required", "docs.er_retry_no", "listEventBundles"),
+    ("member_token", "400", "docs.er_member_token", "docs.er_retry_no", "quotePrices"),
+    ("code_wrong", "400", "docs.er_code_wrong", "docs.er_retry_no", "verifyMemberCheck"),
+    ("code_expired", "400", "docs.er_code_expired", "docs.er_retry_no", "verifyMemberCheck"),
+    ("code_attempts", "400", "docs.er_code_attempts", "docs.er_retry_no", "verifyMemberCheck"),
+]
+
+
+def _served_by(app, method: str, path: str) -> str | None:
+    """The module of the handler that answers `method path` first (as App.dispatch would), or None."""
+    sample = re.sub(r"\{\w+\}", "x", path)
+    for m, rx, handler in app.routes:
+        if m == method and rx.fullmatch(sample):
+            return getattr(handler, "__module__", None)
+    return None
+
+
+def _handler_globals(app, method: str, path: str) -> dict:
+    """The module globals of the handler that serves `method path` (its constants, without importing the module)."""
+    sample = re.sub(r"\{\w+\}", "x", path)
+    for m, rx, handler in app.routes:
+        if m == method and rx.fullmatch(sample):
+            return getattr(handler, "__func__", handler).__globals__
+    return {}
+
+
+def ext_ops(app) -> list:
+    """The EXT_OPS rows this app serves: the module named in the row answers the path."""
+    return [op for op in EXT_OPS if _served_by(app, op[1], op[2]) == op[4]]
+
+
+def ext_served(app) -> set:
+    """Operation ids of the served EXT_OPS, plus 'consent' when ext_consent wraps the checkout (its optional fields)."""
+    out = {op[0] for op in ext_ops(app)}
+    if _served_by(app, "GET", "/api/venues/me/marketing") == "kronvenue.ext_consent":
+        out.add("consent")
+    return out
+
+
 def ops(app) -> list:
-    return BASE_OPS + (SEAT_OPS if seating_on(app) else [])
+    return BASE_OPS + (SEAT_OPS if seating_on(app) else []) + [op[:4] for op in ext_ops(app)]
 
 
 OP_TAG = {
@@ -110,6 +165,9 @@ OP_TAG = {
     "listPublicEvents": "Public events", "getPublicEvent": "Public events", "createCheckout": "Checkout",
     "getOrder": "Orders", "completeTestPayment": "Test mode", "receivePaymentWebhook": "Webhooks",
     "scannerLogin": "Scanner", "scannerManifest": "Scanner", "scannerScan": "Scanner", "scannerSync": "Scanner",
+    "listEventImages": "Public events", "listEventBundles": "Bundles", "quoteBundles": "Bundles",
+    "listOrderVouchers": "Orders", "listEventPrices": "Ticket categories", "quotePrices": "Ticket categories",
+    "startMemberCheck": "Ticket categories", "verifyMemberCheck": "Ticket categories", "getOrderLinks": "Orders",
 }
 
 # --------------------------------------------------------------------------- page texts (Romanian + English)
@@ -342,7 +400,9 @@ _EN = {
     "docs.wh_idem_h": "Idempotency and retries",
     "docs.wh_idem_p1": "`psp_event_id` is remembered. Sending the same event again answers `200` with `ok` true and "
                        "changes nothing, so the provider may retry as often as it likes. A different event for an "
-                       "order that is already paid also changes nothing.",
+                       "order that is already paid never changes the order; when its `psp_ref` is not the order's own it "
+                       "is a second payment, recorded once as an open payment issue on the venue's dashboard so the "
+                       "money can be refunded at the provider.",
     "docs.wh_idem_p2": "Answers: `200` handled (replays and `paid` false too); `400 bad_payload` unreadable body or "
                        "missing fields; `400 bad_input` wrong amount or refunded order; `401 bad_signature`; "
                        "`404 not_found` unknown order. Providers retry on non-2xx answers on their own schedule; "
@@ -399,6 +459,12 @@ _EN = {
     "docs.er_rate": "Too many calls or failed attempts. Wait the seconds in `Retry-After`.",
     "docs.er_server": "Unexpected server error. Details are never shown.",
     "docs.er_payments": "A paid checkout while no payment provider is configured. Nothing was held.",
+    "docs.er_age_required": "The event has an age limit or a line holds an 18+ item, and `age_confirmed` was not `true`. "
+                            "`age` says which age to confirm; nothing was held.",
+    "docs.er_member_token": "The `member_token` is wrong or expired, or belongs to another venue: check again.",
+    "docs.er_code_wrong": "Member check: the code is wrong. `left` says how many tries are left.",
+    "docs.er_code_expired": "Member check: the code expired or is unknown. Ask for a new one.",
+    "docs.er_code_attempts": "Member check: no tries left for this code. Ask for a new one.",
     "docs.er_retry_no": "No, fix the request", "docs.er_retry_wait": "Yes, after waiting",
     "docs.er_retry_yes": "Yes, same request", "docs.er_retry_seats": "Yes, with other seats",
     "docs.er_email": "The buyer's email is refused (`field` is `email`): missing, malformed, too long, or a throwaway "
@@ -482,6 +548,15 @@ _EN = {
     "docs.op_getSeatMap": "Public seat map with the status of every seat.",
     "docs.op_quoteSeats": "Price a selection of seats, buyer fee included.",
     "docs.op_cancelOrder": "Give up an unpaid order and free its seats at once.",
+    "docs.op_listEventImages": "The poster and gallery of a public event.",
+    "docs.op_listEventBundles": "Bundles and add-ons on sale for an event (merch, food and drinks, family packs).",
+    "docs.op_quoteBundles": "Price bundles and add-ons before checkout, buyer fee included.",
+    "docs.op_listOrderVouchers": "The vouchers (QR codes) of a paid order with bundles.",
+    "docs.op_listEventPrices": "Ticket categories of an event with a price card, priced for its start.",
+    "docs.op_quotePrices": "Price tickets by category (and seat, and member) before checkout.",
+    "docs.op_startMemberCheck": "Member check, step 1: card number and e-mail, a code goes by e-mail.",
+    "docs.op_verifyMemberCheck": "Member check, step 2: the code, for a member token.",
+    "docs.op_getOrderLinks": "Ticket page, calendar file and Add to Wallet links of an order.",
     # --- known limits
     "docs.gp_p": "What this version cannot do yet, and limits to design for. Nothing here is a promise or a date: do "
                  "not build on a feature before it appears in the OpenAPI file.",
@@ -830,7 +905,9 @@ _RO = {
     "docs.wh_idem_h": "Idempotență și reîncercări",
     "docs.wh_idem_p1": "`psp_event_id` este reținut. Dacă trimiți același eveniment din nou, răspunsul este `200` cu "
                        "`ok` true și nu se schimbă nimic, deci furnizorul poate reîncerca oricât. Un alt eveniment "
-                       "pentru o comandă deja plătită nu schimbă nimic.",
+                       "pentru o comandă deja plătită nu schimbă niciodată comanda; când `psp_ref` nu este al comenzii, "
+                       "este o a doua plată, înregistrată o singură dată ca problemă de plată deschisă în panoul locației, "
+                       "ca banii să fie returnați din contul furnizorului.",
     "docs.wh_idem_p2": "Răspunsuri: `200` tratat (și reluările, și `paid` false); `400 bad_payload` corp ilizibil sau "
                        "câmpuri lipsă; `400 bad_input` sumă greșită sau comandă rambursată; `401 bad_signature`; "
                        "`404 not_found` comandă necunoscută. Furnizorii reîncearcă la răspunsuri non-2xx după "
@@ -889,6 +966,12 @@ _RO = {
     "docs.er_rate": "Prea multe apeluri sau încercări eșuate. Așteaptă numărul de secunde din `Retry-After`.",
     "docs.er_server": "Eroare neașteptată pe server. Detaliile nu se afișează niciodată.",
     "docs.er_payments": "Plată cerută cât timp nu este configurat niciun furnizor de plăți. Nu s-a reținut nimic.",
+    "docs.er_age_required": "Evenimentul are o limită de vârstă sau o linie are un produs 18+, iar `age_confirmed` nu "
+                            "a fost `true`. `age` spune ce vârstă trebuie confirmată; nu s-a reținut nimic.",
+    "docs.er_member_token": "`member_token` este greșit, a expirat sau este al altei locații: verifică din nou.",
+    "docs.er_code_wrong": "Verificarea de membru: codul este greșit. `left` spune câte încercări au rămas.",
+    "docs.er_code_expired": "Verificarea de membru: codul a expirat sau nu există. Cere unul nou.",
+    "docs.er_code_attempts": "Verificarea de membru: nu mai sunt încercări pentru acest cod. Cere unul nou.",
     "docs.er_retry_no": "Nu, corectează cererea", "docs.er_retry_wait": "Da, după așteptare",
     "docs.er_retry_yes": "Da, aceeași cerere", "docs.er_retry_seats": "Da, cu alte locuri",
     "docs.er_email": "Emailul cumpărătorului este refuzat (`field` este `email`): lipsește, are formă greșită, este prea "
@@ -971,6 +1054,16 @@ _RO = {
     "docs.op_getSeatMap": "Harta publică a sălii, cu starea fiecărui loc.",
     "docs.op_quoteSeats": "Calculează prețul unei selecții de locuri, cu taxa cumpărătorului.",
     "docs.op_cancelOrder": "Renunță la o comandă neplătită și eliberează locurile imediat.",
+    "docs.op_listEventImages": "Afișul și galeria unui eveniment public.",
+    "docs.op_listEventBundles": "Pachetele și produsele separate de vânzare la un eveniment (merch, mâncare și băuturi, "
+                                "pachete de familie).",
+    "docs.op_quoteBundles": "Calculează prețul pachetelor și al produselor înainte de plată, cu taxa cumpărătorului.",
+    "docs.op_listOrderVouchers": "Voucherele (coduri QR) ale unei comenzi plătite cu pachete.",
+    "docs.op_listEventPrices": "Categoriile de bilete ale unui eveniment cu cartelă de prețuri, pentru ora lui de început.",
+    "docs.op_quotePrices": "Calculează prețul biletelor pe categorii (și pe locuri, și pentru membri) înainte de plată.",
+    "docs.op_startMemberCheck": "Verificarea de membru, pasul 1: numărul cardului și emailul; un cod pleacă pe email.",
+    "docs.op_verifyMemberCheck": "Verificarea de membru, pasul 2: codul, în schimbul unui token de membru.",
+    "docs.op_getOrderLinks": "Pagina biletelor, fișierul de calendar și linkurile Add to Wallet ale unei comenzi.",
     "docs.gp_p": "Ce nu poate încă această versiune și limite la care să te aștepți. Nimic de aici nu este o promisiune "
                  "sau o dată: nu construi pe o funcție înainte să apară în fișierul OpenAPI.",
     "docs.gp_tag_na": "Încă indisponibil", "docs.gp_tag_limit": "Limită acum",
@@ -1231,7 +1324,7 @@ class Examples:
         return {"venue": self.venue(), "events": [{
             "event": row, "sold": 1, "held": 0, "remaining": self.CAPACITY - 1, "gross_bani": self.PRICE,
             "buyer_fees_bani": self.quote.buyer_fee, "commission_bani": 0, "refund_due_orders": 0}],
-            "month_tickets": 0, "month_total_due_bani": 0}
+            "month_tickets": 0, "month_total_due_bani": 0, "payment_issues": {"open": 0, "items": []}}
 
     # --- reserved seating (built from ext_seating's own generator, so the example is a real layout)
     SEAT_EVENT_ID, SEAT_ORDER_ID = _fake_id(5), _fake_id(6)
@@ -1389,15 +1482,211 @@ SEAT_TYPES = ["standard", "vip", "wheelchair"]
 SEAT_STATUSES = ["available", "held", "sold"]
 
 
-def error_codes(seating: bool) -> list:
-    return ERROR_CODES + (SEAT_ERROR_CODES if seating else [])
+def error_codes(seating: bool, extra=frozenset()) -> list:
+    """`extra`: the EXT_OPS operation ids the app serves (their error codes join the list)."""
+    return ERROR_CODES + (SEAT_ERROR_CODES if seating else []) + [r[0] for r in EXT_ERROR_ROWS if r[4] in extra]
 
 
-def _schemas(seating: bool = False) -> dict:
+def _schemas(seating: bool = False, extra=frozenset()) -> dict:
     s = _base_schemas()
     if seating:
         _add_seating_schemas(s)
+    if extra:
+        _add_extra_schemas(s, extra)
+    s["Error"]["properties"]["error"]["enum"] = error_codes(seating, extra)
     return s
+
+
+def _nullable_obj(props: dict, required: list | None = None, description: str | None = None) -> dict:
+    d = _obj(props, required, description)
+    d["type"] = ["object", "null"]
+    return d
+
+
+# the schemas _add_extra_schemas may add (tests/test_apidocs.py compares the plain app's document with this list)
+EXTRA_SCHEMAS = ("EventImage", "EventImages", "BundleVariant", "BundleCatalogue", "BundleLine", "BundleQuoteRequest",
+                 "BundleQuote", "OrderLine", "Voucher", "OrderVouchers", "PriceCategory", "EventPrices",
+                 "PriceQuoteRequest", "PriceTicket", "PriceQuote", "MemberStartRequest", "MemberStart",
+                 "MemberVerifyRequest", "MemberVerify", "OrderLinks")
+
+
+def _add_extra_schemas(s: dict, extra: set) -> None:
+    """Schemas of the EXT_OPS routes the app serves, and the optional checkout fields and answer parts they bring.
+    Shapes are the handlers' own (ext_posters.list_json, ext_bundles.public_data / line_texts / voucher_json,
+    ext_prices.public_categories / ticket_lines, ext_members.api_start / api_verify, ext_wallet.links)."""
+    ident, bani, ts = _ref("Id"), _ref("Bani"), _ref("Timestamp")
+    num = _t("integer", minimum=0)
+    yes = _t("boolean")
+    text = _t("string")
+    co, order = s["CheckoutRequest"]["properties"], s["Order"]["properties"]
+    err = s["Error"]["properties"]
+    if "listEventImages" in extra:
+        s["EventImage"] = _obj({
+            "id": _t("string", "32 hex characters.", pattern="^[0-9a-f]{32}$"), "event_id": ident,
+            "position": _t("integer", "1 is the poster.", minimum=1), "poster": yes,
+            "mime": _t("string", enum=["image/jpeg", "image/png", "image/webp"]), "width": num, "height": num,
+            "bytes": num, "alt": _obj({"ro": _t(["string", "null"]), "en": _t(["string", "null"])},
+                                      description="Alternative text per language (null: not set)."),
+            "url": _t("string", "Path of the image file (immutable: a new upload gets a new id)."), "created_at": ts})
+        s["EventImages"] = _obj({
+            "event_id": ident, "images": _t("array", "In order; the first one is the poster.", items=_ref("EventImage")),
+            "limits": _obj({"max_images": num, "min_side": num, "max_side": num, "max_bytes": num,
+                            "types": _t("array", items=text)}, description="What an upload may be (venue side).")})
+    if "listEventBundles" in extra:
+        s["BundleVariant"] = _obj({"id": ident, "label": _t("string", "'M', 'Vinyl'; empty for an item without "
+                                                                     "options."),
+                                   "left": _t(["integer", "null"], "Stock left; null = unlimited.", minimum=0),
+                                   "sold_out": yes})
+        item = _obj({"id": _t("string", "The bundle item's id: the key of `choices` in a bundle line.",
+                              pattern=api.ID_RE.pattern),
+                     "name": text, "qty": num, "option": _t("string", "The option's name ('Size'), or empty."),
+                     "chooses": _t("boolean", "The buyer picks the variant (send it in `choices`)."),
+                     "per_person": _t("boolean", "Family packs: multiplied by the number of people."),
+                     "variants": _t("array", items=_ref("BundleVariant")), "age_restricted": yes})
+        perk = _obj({"label": text, "qty": num, "station_kind": _t("string", enum=["bar", "merch", "other"]),
+                     "per_person": yes, "age_restricted": yes})
+        size = _obj({"size": _t("integer", minimum=1), "price_bani": bani, "separate_bani": bani, "save_bani": bani})
+        bundle = _obj({
+            "id": ident, "kind": _t("string", enum=["custom", "food", "ticket_food", "ticket_merch", "family"]),
+            "name": text, "description": text, "note": text,
+            "price_bani": _t("integer", "Family packs: the price of the smallest size.", minimum=0),
+            "ticket_qty": _t("integer", "Tickets in one bundle (0: food and drinks, no ticket).", minimum=0),
+            "sizes": _t("array", "Family packs only: one price per number of people.", items=size),
+            "separate_bani": _t("integer", "What the same things cost bought one by one.", minimum=0),
+            "save_bani": bani, "max_per_order": num, "left": _t(["integer", "null"], minimum=0),
+            "sold_out": yes, "age_restricted": _t("boolean", "Holds an 18+ item or perk: checkout then needs "
+                                                              "`age_confirmed`."),
+            "items": _t("array", items=item), "perks": _t("array", "Vouchers for the bar or the merch table.",
+                                                       items=perk)})
+        addon = _obj({"id": ident, "name": text, "description": text, "price_bani": bani,
+                      "option": text, "category": _t("string", enum=["merch", "stationery", "media", "concession",
+                                                                     "other"]),
+                      "variants": _t("array", items=_ref("BundleVariant")), "age_restricted": yes})
+        s["BundleCatalogue"] = _obj({
+            "event_id": ident, "seated": _t("boolean", "Bundles are not sold for events with numbered seats (both "
+                                                        "lists are then empty)."),
+            "ticket_price_bani": bani, "max_tickets": num, "min_age": _t(["integer", "null"], enum=[16, 18, None]),
+            "bundles": _t("array", items=bundle), "addons": _t("array", "Items sold on their own.", items=addon)},
+            description="What the event offers besides plain tickets, in the request's language.")
+        s["BundleLine"] = _obj({
+            "kind": _t("string", enum=["bundle", "addon"]),
+            "bundle_id": _t("string", "kind bundle.", pattern=api.ID_RE.pattern),
+            "choices": _t("object", "kind bundle: bundle item id to the chosen variant id.",
+                          additionalProperties=_t("string", pattern=api.ID_RE.pattern)),
+            "size": _t("integer", "kind bundle, family packs only: the number of people (one of `sizes`).",
+                       minimum=1, maximum=engine.MAX_QTY),
+            "item_id": _t("string", "kind addon.", pattern=api.ID_RE.pattern),
+            "variant_id": _t("string", "kind addon.", pattern=api.ID_RE.pattern),
+            "qty": _t("integer", minimum=1, maximum=engine.MAX_QTY)}, required=["kind", "qty"],
+            description="A bundle: `kind`, `bundle_id`, `qty`, `choices` (and `size`). An add-on: `kind`, `item_id`, "
+                        "`variant_id`, `qty`. Other fields are refused.")
+        s["BundleQuoteRequest"] = _obj({
+            "qty": _t("integer", "Plain tickets besides the bundles (default 0).", minimum=0, maximum=engine.MAX_QTY),
+            "lines": _t("array", items=_ref("BundleLine"))}, required=["lines"])
+        s["OrderLine"] = _obj({
+            "kind": _t("string", enum=["tickets", "bundle", "addon"]), "name": text,
+            "variant": _t("string", "Add-ons: the chosen variant."),
+            "detail": _t("array", "Bundles: the included items with the chosen options.", items=text),
+            "qty": _t("integer", minimum=1), "size": _t(["integer", "null"], "Family packs: the number of people."),
+            "unit_price_bani": bani, "total_bani": bani},
+            description="A line as the buyer reads it (names and prices as they were at checkout).")
+        s["BundleQuote"] = _obj({
+            "tickets": _t("integer", "Tickets the order would issue.", minimum=0), "subtotal_bani": bani,
+            "buyer_fee_bani": bani, "total_bani": bani, "lines": _t("array", items=_ref("OrderLine")),
+            "age": _t(["integer", "null"], "The age the buyer must confirm at checkout (`age_confirmed`), or null.",
+                      enum=[16, 18, None])})
+        s["Voucher"] = _obj({
+            "id": ident, "kind": _t("string", enum=["perk", "merch"]), "label": text, "variant_label": text,
+            "station_kind": _t("string", enum=["bar", "merch", "other"]),
+            "status": _t("string", enum=["unused", "redeemed", "void"]),
+            "redeemed_at": _t(["string", "null"], format="date-time"), "age_restricted": yes,
+            "token": _t("string", "What the voucher's QR code encodes (a bearer secret). A ticket token never works "
+                                  "as a voucher.")})
+        s["OrderVouchers"] = _obj({"order_id": ident, "vouchers": _t("array", "Empty until the order is paid.",
+                                                                       items=_ref("Voucher"))})
+        co["lines"] = _t("array", "Bundles and add-ons (see `listEventBundles`). Not for events with numbered seats; "
+                                  "not together with `categories` or `member_token`.", maxItems=20,
+                         items=_ref("BundleLine"))
+        co["age_confirmed"] = _t("boolean", "The buyer ticked \"I confirm that I am N or older\". Needed (only JSON "
+                                            "`true` counts) when the event has `min_age` or the lines hold an 18+ item; "
+                                            "otherwise `400 age_required`.")
+        co["age_lang"] = _t("string", "The language of the sentence the buyer saw.", enum=["ro", "en"])
+        co["lines"]["description"] += (" With `lines`, `qty` counts the plain tickets besides them and may be 0 (a food "
+                                       "and drinks pre-order, or tickets that all come in bundles).")
+        order["qty"] = _t("integer", "Tickets; 0 for a food and drinks pre-order.", minimum=0, maximum=engine.MAX_QTY)
+        order["lines"] = _t("array", "Checkout with `lines` only: what the order bought.", items=_ref("OrderLine"))
+        err["age"] = _t("integer", "Only with `age_required`: the age to confirm.", enum=[16, 18])
+    if "listEventPrices" in extra:
+        s["PriceCategory"] = _obj({"key": text, "label": _t("string", "With the ages when the category has them."),
+                                   "price_bani": bani, "requires_id_check": _t("boolean", "The door checks an ID.")})
+        s["EventPrices"] = _obj({
+            "event_id": ident, "seated": yes, "format": _t(["string", "null"], "2D, 3D, IMAX, 4DX, live, other."),
+            "band": _t(["string", "null"], "The time band of the start, in the request's language."),
+            "day_rule": _t(["string", "null"], "The day rule that applies (weekend, a holiday ...)."),
+            "categories": _t("array", "Empty: the event has no price card (one price for everyone). The first one is "
+                                      "the default.", items=_ref("PriceCategory")),
+            "max_tickets": num,
+            "members": _nullable_obj({"name": text, "max_tickets": _t("integer", "Member-price tickets per member and "
+                                                                                 "event.", minimum=0)},
+                                     description="The venue's loyalty programme, when it has members (else null).")},
+            required=["event_id", "seated", "format", "categories", "max_tickets", "members"])
+        s["PriceQuoteRequest"] = _obj({
+            "categories": _t("array", "One category key per ticket (seats: in the order of `seats`).", minItems=1,
+                             maxItems=engine.MAX_QTY, items=text),
+            "seats": _t("array", "Seated events: the seat ids.", minItems=1, maxItems=engine.MAX_QTY, items=text),
+            "member_token": _t("string", "From `verifyMemberCheck`.")}, required=[])
+        s["PriceTicket"] = _obj({
+            "category": text, "label": text, "price_bani": bani,
+            "category_bani": _t("integer", "The category's price before the member price and the seat.", minimum=0),
+            "surcharge_bani": _t("integer", "The seat's difference to a standard seat (VIP surcharge), added."),
+            "member": _t("boolean", "This ticket got the member price."), "requires_id_check": yes,
+            "seat": _t(["string", "null"], "The seat id, or null.")})
+        s["PriceQuote"] = _obj({
+            "event_id": ident, "tickets": _t("array", items=_ref("PriceTicket")), "subtotal_bani": bani,
+            "buyer_fee_bani": bani, "total_bani": bani,
+            "member": _nullable_obj({"tier": text, "applied": num, "left": num},
+                                    description="With a `member_token`: how many tickets got the member price.")})
+        co["categories"] = _t("array", "Events with a price card: one category key per ticket (`qty` of them; with "
+                                       "seats, the n-th belongs to the n-th seat). Without it every ticket is the "
+                                       "default category.", minItems=1, maxItems=engine.MAX_QTY, items=text)
+        co["member_token"] = _t("string", "From `verifyMemberCheck`: member prices on at most `max_tickets` tickets. A "
+                                          "bad or expired token is `400 member_token`.")
+        order["ticket_prices"] = _t("array", "Checkout with `categories` or `member_token` only: each ticket's "
+                                             "category and price.", items=_ref("PriceTicket"))
+    if "startMemberCheck" in extra:
+        s["MemberStartRequest"] = _obj({"card_number": text, "email": _t("string", format="email")})
+        s["MemberStart"] = _obj({"challenge_id": ident, "expires_in": _t("integer", "Seconds.", minimum=1),
+                                 "sent_to": _t("string", "The address masked (o***@example.com).")},
+                                description="The same answer whether or not the card and e-mail matched.")
+        s["MemberVerifyRequest"] = _obj({"challenge_id": ident, "code": _t("string", pattern="^[0-9]{6}$")})
+        s["MemberVerify"] = _obj({
+            "member_token": _t("string", "Send it as `member_token` (price quote, checkout). Only at this venue."),
+            "expires_in": _t("integer", "Seconds.", minimum=1), "tier": text, "tier_name": text,
+            "max_tickets": num, "left": _t("integer", "Member-price tickets still allowed at this event.", minimum=0)})
+        err["left"] = _t("integer", "Only with `code_wrong`: tries left.", minimum=0)
+    if "getOrderLinks" in extra:
+        s["OrderLinks"] = _obj({
+            "order_id": ident, "status": _t("string", enum=ORDER_STATUSES),
+            "ticket_page": _t("string", "The buyer's ticket page (absolute URL)."),
+            "calendar": _t(["string", "null"], "An .ics file for the event; null until the order is paid with a valid "
+                                               "ticket."),
+            "tickets": _t("array", "Valid tickets of a paid order.", items=_obj({
+                "ticket_id": ident,
+                "apple_wallet": _t(["string", "null"], "Add to Apple Wallet (.pkpass), when it is configured and the "
+                                                       "ticket was not scanned yet; else null."),
+                "google_wallet": _t(["string", "null"], "Add to Google Wallet (a redirect), same rule.")}))})
+    if "consent" in extra:          # ext_consent: the two optional news boxes, stored only after a successful sale
+        co["marketing_email"] = _t("boolean", "The buyer ticked the venue's (optional, never pre-ticked) news box for "
+                                              "e-mail. Only JSON `true` counts; it never changes the sale.")
+        co["marketing_sms"] = _t("boolean", "The same for SMS (needs a valid phone).")
+        co["consent_version"] = _t("string", "The version of the wording the buyer saw (the event page's "
+                                             "`data-version`); an unknown one stores nothing.")
+        co["consent_lang"] = _t("string", "The language of the wording shown.", enum=["ro", "en"])
+        state = _t("string", enum=["subscribed", "pending_confirmation", "unknown_text_version", "needs_email",
+                                   "needs_phone"])
+        order["marketing"] = _obj({"email": state, "sms": state}, required=[],
+                                  description="Only when a news box was ticked: what was stored per channel "
+                                              "(`pending_confirmation`: the e-mail confirmation link was sent).")
 
 
 def _add_seating_schemas(s: dict) -> None:
@@ -1476,6 +1765,24 @@ def _add_seating_schemas(s: dict) -> None:
         "counts": _obj({k: _t("integer", minimum=0) for k in SEAT_STATUSES}),
         "seats": _t("array", "In room order.", items=_ref("SeatMapSeat"))},
         description="The room and the status of every seat. It never says who holds or bought a seat.")
+    # price cards: with a card the seat prices are the card's (default category + the seat's difference), and `pricing`
+    # says what every category costs per seat type. Optional: an event without a card answers exactly as before.
+    s["SeatPricing"] = _obj({
+        "default_category": _t("string", "The category a checkout without `categories` gives every ticket."),
+        "categories": _t("array", "The card's categories for this event's start, without seat differences.", items=_obj({
+            "key": _t("string"), "label_ro": _t("string"), "label_en": _t("string"), "price_bani": bani,
+            "requires_id_check": _t("boolean")})),
+        "seat_types": _t("object", "Per seat type present in the room.", additionalProperties=_obj({
+            "surcharge_bani": _t("integer", "The seat's difference to a standard seat, added to every category (VIP: the "
+                                            "surcharge; may be negative for a cheaper wheelchair space)."),
+            "price_bani": _t("integer", "With the default category.", minimum=0),
+            "from_bani": _t("integer", "The cheapest category on this seat type.", minimum=0),
+            "prices": _t("object", "Category key to the price of one ticket on this seat type.",
+                         additionalProperties=bani)}))},
+        description="Only for an event with a price card: the prices the checkout charges (a member price, which needs the "
+                    "member's code, is not in it). The seats' `price_bani` and `prices` use the default category.")
+    s["SeatMap"]["properties"]["pricing"] = _ref("SeatPricing")
+    s["SeatSummary"]["properties"]["pricing"] = _ref("SeatPricing")
     req = {"kind": _t("string", enum=kinds)}
     req.update({name: _t("integer", minimum=lo, maximum=hi) for name, (lo, hi) in ext_seating.PARAM_RANGES.items()})
     req["vip_from"] = _t("string", enum=vip_from, default=vip_from[0])
@@ -1650,7 +1957,19 @@ def _base_schemas() -> dict:
         "Dashboard": _obj({"venue": _ref("Venue"), "events": _t("array", items=_ref("DashboardRow")),
                            "month_tickets": _t("integer", "Paid tickets this calendar month (free-trial events and "
                                                "free tickets excluded)."),
-                           "month_total_due_bani": _t("integer", "Commission plus flat fees due this month.")}),
+                           "month_total_due_bani": _t("integer", "Commission plus flat fees due this month."),
+                           "payment_issues": _obj({
+                               "open": _t("integer", "Open payment issues of the venue.", minimum=0),
+                               "items": _t("array", "The open ones, newest first (at most 50).", items=_obj({
+                                   "id": ident, "created_at": ts, "order_id": ident, "event_id": ident,
+                                   "event_title": _t("string"),
+                                   "psp_ref": _t("string", "The provider's reference of the SECOND payment: refund this one."),
+                                   "amount_bani": _t(["integer", "null"], "What the provider said it collected (null: it "
+                                                     "did not say).", minimum=0),
+                                   "order_total_bani": bani}))},
+                               description="Second payments on orders that were already paid (the buyer was charged "
+                                           "twice). The order and its tickets do not change; refund the payment at the "
+                                           "provider.")}),
         "ScannerLoginRequest": _obj({"event_id": ident, "door_code": _t("string", pattern="^[0-9]{6}$")}),
         "ScannerLoginResponse": _obj({"session": _t("string", "Bearer token, valid for one event."),
                                       "event": _ref("PublicEvent")}),
@@ -1817,7 +2136,9 @@ def _paths(app, ex: Examples) -> dict:
              "415": media, "429": limited}),
         "getDashboard": (
             "Totals per event (sold, held, remaining, gross, buyer fees, commission) and the amount due this "
-            "calendar month. Fees are calculated here but not collected yet.", [], None,
+            "calendar month. Fees are calculated here but not collected yet. `payment_issues` counts and lists the open "
+            "second payments on orders that were already paid (the buyer was charged twice): refund them at the "
+            "payment provider.", [], None,
             {"200": _ok("The dashboard.", "Dashboard", ex.dashboard()), "401": unauth_k, "429": limited}),
         "createEvent": (
             "Creates a **draft** event. `starts_at` must be in the future and `capacity` at most the venue capacity. "
@@ -1898,6 +2219,10 @@ def _paths(app, ex: Examples) -> dict:
             "nothing, so providers may retry freely. `paid` false is acknowledged and ignored. `amount_bani` must "
             "equal the order total (`400 bad_input` otherwise). A payment that arrives after the hold expired still "
             "issues the tickets when there is room, else the order becomes `refund_due`.\n\n"
+            "**Second payment.** A new event for an order that is already paid, with a `psp_ref` other than the "
+            "order's own, is a second payment: the order does not change, the payment is recorded once (whatever its "
+            "amount) and shows in the venue's dashboard (`payment_issues`) for a refund at the provider. A new event "
+            "with the order's own `psp_ref` is the same payment and changes nothing.\n\n"
             "Treat 400 and 404 as permanent, 5xx as temporary. KronVenue sends no webhooks to integrators.", [],
             _body("WebhookPayload", ex.webhook(), "The raw body is what is signed."),
             {"200": _ok("Handled (also for replays).", "Ok", {"ok": True}),
@@ -1944,6 +2269,9 @@ def _paths(app, ex: Examples) -> dict:
     seating = seating_on(app)
     if seating:
         _seating_operations(app, ex, d)
+    extra = ext_served(app)
+    if extra:
+        _extra_operations(app, ex, d, extra)
     security = {"none": [], "test": [], "venue": [{"VenueKey": []}], "session": [{"ScannerSession": []}],
                 "signature": [{"PaymentSignature": []}]}
     paths: dict = {}
@@ -2065,10 +2393,191 @@ def _seating_operations(app, ex: Examples, d: dict) -> None:
         "for them.", params, body, responses)
 
 
+def _extra_operations(app, ex: Examples, d: dict, extra: set) -> None:
+    """The EXT_OPS routes this app serves (images, bundles, vouchers, ticket categories, the member check, the buyer
+    links), and notes on the checkout and order operations they extend. Same table shape as `_paths`."""
+    bad, notfound, conflict = _resp_ref("BadRequest"), _resp_ref("NotFound"), _resp_ref("Conflict")
+    big, media, limited = _resp_ref("TooLarge"), _resp_ref("UnsupportedMedia"), _resp_ref("RateLimited")
+    event_id = {"$ref": "#/components/parameters/EventId"}
+    order_id = {"$ref": "#/components/parameters/OrderId"}
+    invite = [{"$ref": "#/components/parameters/InviteHeader"}, {"$ref": "#/components/parameters/InviteQuery"}]
+    item_id, var_m, var_l, bundle_id, bitem = _fake_id(20), _fake_id(21), _fake_id(22), _fake_id(23), _fake_id(24)
+    voucher_id, challenge = _fake_id(25), _fake_id(26)
+    seat_note = (" Not for events with numbered seats." if seating_on(app) else "")
+
+    def err(code: str, key: str, desc: str, words: dict, **kw) -> dict:
+        body = {"error": code, "message": i18n.tr("en", key, **words), **kw}
+        return {"description": desc, "content": {"application/json": {"schema": _ref("Error"), "example": body}}}
+
+    if "listEventImages" in extra:
+        po = _handler_globals(app, "GET", "/api/public/events/{event_id}/images")   # ext_posters' own constants
+        limits = {"max_images": po["MAX_IMAGES"], "min_side": po["MIN_SIDE"], "max_side": po["MAX_SIDE"],
+                  "max_bytes": po["MAX_BYTES"], "types": list(po["ALLOWED_TYPES"])}
+        img = "0" * 31 + "1"
+        d["listEventImages"] = (
+            "The poster and gallery of a published public event, in order (the first one is the poster), with each "
+            "image's size, alternative text in both languages and the path of the file (an immutable URL: a new "
+            "upload gets a new id). A private event, a draft and an unknown id answer `404 not_found`; with its own "
+            "`X-Venue-Key` the venue also sees the images of its drafts. Uploading and ordering images is the venue "
+            "dashboard's own API, not part of this file.", [event_id], None,
+            {"200": _ok("The images.", "EventImages", {
+                "event_id": ex.EVENT_ID, "images": [{
+                    "id": img, "event_id": ex.EVENT_ID, "position": 1, "poster": True, "mime": "image/jpeg",
+                    "width": 1200, "height": 1600, "bytes": 245000,
+                    "alt": {"ro": "Afișul concertului", "en": "The concert poster"},
+                    "url": f"/media/e/{ex.EVENT_ID}/{img}", "created_at": ex.now}], "limits": limits}),
+             "404": notfound, "429": limited})
+    if "listEventBundles" in extra:
+        line = {"kind": "bundle", "bundle_id": bundle_id, "qty": 1, "choices": {bitem: var_m}}
+        d["listEventBundles"] = (
+            "What an event offers besides plain tickets, in the request's language: **bundles** (a fixed price for "
+            "tickets plus merch, food and drinks or perks; `kind` `food` has no ticket, `family` has a price per "
+            "number of people in `sizes`) and **add-ons** (items sold on their own). For every item the buyer chooses "
+            "(`chooses`), `variants` lists the options with the stock left. `separate_bani` / `save_bani` compare with "
+            "buying the same things one by one. Private events need the invite token, like `getPublicEvent`." + seat_note,
+            [event_id, *invite], None,
+            {"200": _ok("The bundles and add-ons on sale.", "BundleCatalogue", {
+                "event_id": ex.EVENT_ID, "seated": False, "ticket_price_bani": ex.PRICE, "max_tickets": engine.MAX_QTY,
+                "min_age": None, "bundles": [{
+                    "id": bundle_id, "kind": "ticket_merch", "name": "Ticket + T-shirt", "description": "",
+                    "note": "", "price_bani": 6500, "ticket_qty": 1, "sizes": [], "separate_bani": ex.PRICE + 4000,
+                    "save_bani": ex.PRICE + 4000 - 6500, "max_per_order": 10, "left": None, "sold_out": False,
+                    "age_restricted": False,
+                    "items": [{"id": bitem, "name": "T-shirt", "qty": 1, "option": "Size", "chooses": True,
+                               "per_person": False, "age_restricted": False,
+                               "variants": [{"id": var_m, "label": "M", "left": 12, "sold_out": False},
+                                            {"id": var_l, "label": "L", "left": 0, "sold_out": True}]}],
+                    "perks": [{"label": "Welcome drink", "qty": 1, "station_kind": "bar", "per_person": False,
+                               "age_restricted": False}]}],
+                "addons": [{"id": item_id, "name": "Poster", "description": "", "price_bani": 2000, "option": "",
+                            "category": "merch", "age_restricted": False,
+                            "variants": [{"id": _fake_id(27), "label": "", "left": None, "sold_out": False}]}]}),
+             "404": notfound})
+        q = pricing.quote_subtotal(6500)
+        d["quoteBundles"] = (
+            "Prices a selection before checkout, nothing is held: `lines` (bundles and add-ons, the same shape as "
+            "in checkout) plus `qty` plain tickets. The answer has the buyer fee on the whole amount, each line as the "
+            "buyer reads it, and `age`: the age the buyer must confirm with `age_confirmed` at checkout (an event "
+            "limit or an 18+ item), or null. Errors: `400 bad_input` (a malformed line, a size that is not offered, "
+            "an event with numbered seats), `404 not_found` (a bundle or item of another venue or event), "
+            "`409 not_active` (not on sale) / `sold_out` (stock). Rate limited per IP address." + seat_note,
+            [event_id, *invite], _body("BundleQuoteRequest", {"qty": 0, "lines": [line]}),
+            {"200": _ok("The price of the selection.", "BundleQuote", {
+                "tickets": 1, "subtotal_bani": q.subtotal, "buyer_fee_bani": q.buyer_fee, "total_bani": q.total,
+                "lines": [{"kind": "bundle", "name": "Ticket + T-shirt", "variant": "", "detail": ["T-shirt (M)"],
+                           "qty": 1, "size": None, "unit_price_bani": 6500, "total_bani": 6500}], "age": None}),
+             "400": bad, "404": notfound, "409": conflict, "413": big, "415": media, "429": limited})
+        d["listOrderVouchers"] = (
+            "The vouchers of a paid order: one QR per perk unit (a drink at the bar) and per merch unit, with the "
+            "station that redeems it and its status. Draw `token` as a QR code; a ticket token never works as a "
+            "voucher and the other way round. Empty while the order is not paid. The order id is the secret, like "
+            "`getOrder`; an unknown id is `404 not_found`.", [order_id], None,
+            {"200": _ok("The vouchers.", "OrderVouchers", {"order_id": ex.ORDER_ID, "vouchers": [{
+                "id": voucher_id, "kind": "perk", "label": "Welcome drink", "variant_label": "", "station_kind": "bar",
+                "status": "unused", "redeemed_at": None, "age_restricted": False, "token": "B" * 43}]}),
+             "404": notfound})
+    if "listEventPrices" in extra:
+        d["listEventPrices"] = (
+            "The ticket categories of an event with a price card (adult, child, student ...), priced for its start "
+            "time (format, time band and day rule applied), in the request's language; the first one is the "
+            "default. `categories` is empty when the event has one price for everyone. `members` names the venue's "
+            "loyalty programme when it has members (see `startMemberCheck`). Private events need the invite token.",
+            [event_id, *invite], None,
+            {"200": _ok("The categories.", "EventPrices", {
+                "event_id": ex.EVENT_ID, "seated": False, "format": "2D", "band": "Evening", "day_rule": None,
+                "categories": [{"key": "adult", "label": "Adult", "price_bani": ex.PRICE, "requires_id_check": False},
+                               {"key": "student", "label": "Student", "price_bani": 2200, "requires_id_check": True}],
+                "max_tickets": engine.MAX_QTY, "members": None}),
+             "404": notfound})
+        q = pricing.quote_subtotal(ex.PRICE + 2200)
+        d["quotePrices"] = (
+            "The price of tickets by category before checkout, nothing is held: `categories` (one key per ticket) "
+            "and, for an event with numbered seats, `seats` (the n-th category belongs to the n-th seat; a VIP seat "
+            "adds its surcharge, shown in `surcharge_bani`). With a `member_token` the member price applies to at "
+            "most the programme's number of tickets, where it saves most. Errors: `400 bad_input` (an unknown "
+            "category, counts that do not match, an event without a card), `400 member_token` (a bad or expired "
+            "token). Rate limited per IP address.", [event_id, *invite],
+            _body("PriceQuoteRequest", {"categories": ["adult", "student"]}),
+            {"200": _ok("The price.", "PriceQuote", {
+                "event_id": ex.EVENT_ID, "tickets": [
+                    {"category": "adult", "label": "Adult", "price_bani": ex.PRICE, "category_bani": ex.PRICE,
+                     "surcharge_bani": 0, "member": False, "requires_id_check": False, "seat": None},
+                    {"category": "student", "label": "Student", "price_bani": 2200, "category_bani": 2200,
+                     "surcharge_bani": 0, "member": False, "requires_id_check": True, "seat": None}],
+                "subtotal_bani": q.subtotal, "buyer_fee_bani": q.buyer_fee, "total_bani": q.total, "member": None}),
+             "400": bad, "404": notfound, "413": big, "415": media, "429": limited})
+    if "startMemberCheck" in extra:
+        d["startMemberCheck"] = (
+            "Step 1 of the member check: the buyer's card number and e-mail. A 6-digit code goes to that e-mail (in "
+            "this build: written to the server's outbox, never sent) when the pair belongs to an active member. The "
+            "answer is the same whether or not it matched, so nobody can find out who is a member. "
+            "`409 not_active` when the venue has no programme. Rate limited per IP address and per card.",
+            [event_id, *invite], _body("MemberStartRequest", {"card_number": "KV-000123", "email": "buyer@example.com"}),
+            {"200": _ok("The challenge.", "MemberStart", {"challenge_id": challenge, "expires_in": 600,
+                                                          "sent_to": "b***@example.com"}),
+             "400": bad, "404": notfound, "409": conflict, "413": big, "415": media, "429": limited})
+        d["verifyMemberCheck"] = (
+            "Step 2: the code. A right code answers a `member_token` for checkout and the price quote (this venue "
+            "only, for a limited time). A wrong code is `400 code_wrong` with `left` tries; after the last try, or "
+            "after the time ran out, `400 code_attempts` / `400 code_expired`: start again. Rate limited per IP "
+            "address.", [event_id, *invite], _body("MemberVerifyRequest", {"challenge_id": challenge, "code": "123456"}),
+            {"200": _ok("The member token.", "MemberVerify", {
+                "member_token": "EXAMPLE_MEMBER_TOKEN_NOT_REAL", "expires_in": 1800, "tier": "gold",
+                "tier_name": "Gold", "max_tickets": 2, "left": 2}),
+             "400": err("code_wrong", "price.mem_err_code", "A wrong, expired or used-up code (`code_wrong` with "
+                        "`left`, `code_expired`, `code_attempts`), or a malformed code (`bad_input`).", {"left": 2},
+                        left=2),
+             "404": notfound, "413": big, "415": media, "429": limited})
+    if "getOrderLinks" in extra:
+        d["getOrderLinks"] = (
+            "The links a buyer's ticket screen needs, as absolute URLs: the ticket page, the calendar file (.ics) "
+            "once the order is paid, and per valid ticket the Add to Apple Wallet / Google Wallet links of the "
+            "providers this server has configured (null otherwise, and null for a ticket already scanned). The "
+            "order id is the secret; an unknown id is `404 not_found`.", [order_id], None,
+            {"200": _ok("The links.", "OrderLinks", {
+                "order_id": ex.ORDER_ID, "status": "paid", "ticket_page": f"{app.base_url}/t/{ex.ORDER_ID}",
+                "calendar": f"{app.base_url}/t/{ex.ORDER_ID}/calendar.ics",
+                "tickets": [{"ticket_id": ex.TICKET_ID, "apple_wallet": None, "google_wallet": None}]}),
+             "404": notfound})
+
+    # notes on the checkout and order operations these routes extend
+    desc, params, body, responses = d["createCheckout"]
+    notes = []
+    if "listEventBundles" in extra:
+        notes.append("**Bundles.** `lines` buys bundles and add-ons (see `listEventBundles` and `quoteBundles`), for "
+                     "example `\"qty\": 0, \"lines\": [{\"kind\": \"bundle\", \"bundle_id\": \"...\", \"qty\": 1, "
+                     "\"choices\": {\"<bundle item id>\": \"<variant id>\"}}]`; `qty` is then the plain tickets "
+                     "besides them and may be 0 (a food and drinks pre-order has no ticket at all). The answer lists "
+                     "`lines`. **Age check:** when the event has `min_age` or a line holds an 18+ item, "
+                     "`age_confirmed: true` is needed (the buyer ticked the box), else `400 age_required` with `age` "
+                     "and nothing is held.")
+        responses = {**responses, "400": err("age_required", "age.err_required", "Invalid request (see `BadRequest`), "
+                                             "or the age confirmation is missing (`age_required`, with `age`).",
+                                             {"n": 18}, field="age_confirmed", age=18)}
+    if "listEventPrices" in extra:
+        notes.append("**Ticket categories.** For an event with a price card, `categories` gives each ticket its category "
+                     "(see `listEventPrices`), for example `\"qty\": 2, \"categories\": [\"adult\", \"student\"]`; "
+                     "without it every ticket is the default category. `member_token` (from `verifyMemberCheck`) "
+                     "applies the member price (`400 member_token` when it is bad or expired). The answer lists "
+                     "`ticket_prices`. Categories do not combine with `lines` (`400 bad_input`).")
+    if "consent" in extra:
+        notes.append("**News from the venue.** `marketing_email` / `marketing_sms` (only JSON `true`) are the two "
+                     "optional boxes, with `consent_version` and `consent_lang` of the wording shown; they are stored "
+                     "after a successful sale and never change it. The answer then has `marketing`.")
+    if notes:
+        d["createCheckout"] = (desc + "\n\n" + "\n\n".join(notes), params, body, responses)
+    desc, params, body, responses = d["getOrder"]
+    more = [x for x, op in (("`listOrderVouchers` (its vouchers)", "listOrderVouchers"),
+                            ("`getOrderLinks` (ticket page, calendar and wallet links)", "getOrderLinks")) if op in extra]
+    if more:
+        d["getOrder"] = (desc + "\n\nSee also " + " and ".join(more) + ".", params, body, responses)
+
+
 def build_openapi(app) -> dict:
     """The OpenAPI 3.1 document of the public integrator surface, as a plain dict (JSON-serialisable)."""
     ex = Examples(app)
     seating = seating_on(app)
+    extra = ext_served(app)
     facts = pricing_facts()
     bands = "; ".join(
         f"tickets {lo}-{hi if hi else 'and up'}: {bps / 100:g}% (min {mn / 100:.2f} RON)"
@@ -2116,6 +2625,11 @@ An event can have a seat layout (a theatre or a cinema room generated by `POST /
                  *([{"name": "Seating", "description": "Numbered seats: generate a room, read the seat map, price "
                                                        "a selection."}] if seating else []),
                  {"name": "Checkout", "description": "Reserve tickets and start payment."},
+                 *([{"name": "Bundles", "description": "Merch, food and drinks and ticket bundles of an event, and "
+                                                        "their price."}] if "listEventBundles" in extra else []),
+                 *([{"name": "Ticket categories", "description": "Price cards: ticket categories (adult, child ...), "
+                                                                  "their price, and the member check."}]
+                   if "listEventPrices" in extra else []),
                  {"name": "Orders", "description": "Read an order and its tickets; give up an unpaid order."},
                  {"name": "Scanner", "description": "Door scanning, online and offline."},
                  {"name": "Webhooks", "description": "Payment provider callbacks."},
@@ -2134,7 +2648,7 @@ An event can have a seat layout (a theatre or a cinema room generated by `POST /
                                                     "own scheme."}},
             "parameters": _parameters(seating),
             "responses": _error_responses(seating),
-            "schemas": _schemas(seating)},
+            "schemas": _schemas(seating, extra)},
         "x-pricing": facts,
         "x-rate-limits": {name: {"limit": _rl(app, name)[0], "window_minutes": _rl(app, name)[1], "scope": "ip"}
                           for name in rate_limit_names(app)},
@@ -2468,6 +2982,11 @@ def error_rows(app) -> list:
     if seating_on(app):
         at = next(i for i, r in enumerate(rows) if r[0] == "sold_out") + 1
         rows[at:at] = SEAT_ERROR_ROWS
+    served = ext_served(app)
+    extra = [r[:4] for r in EXT_ERROR_ROWS if r[4] in served]   # bundles' age check, ticket categories, member check
+    if extra:
+        at = next(i for i, r in enumerate(rows) if r[0] == "bad_payload") + 1
+        rows[at:at] = extra
     return rows
 
 

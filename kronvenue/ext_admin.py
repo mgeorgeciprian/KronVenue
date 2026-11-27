@@ -14,6 +14,7 @@ webhook verification); the routes are not in /api/openapi.json (tests/test_apido
     DELETE /api/admin/v1/venues/{id}/plan         plans:write   back to Basic now (optional Idempotency-Key)
     GET    /api/admin/v1/plans/expiring?days=N    venues:read
     GET    /api/admin/v1/usage?month=YYYY-MM      usage:read    per venue: events, tickets, gross, fees, commission, flat fees
+    GET    /api/admin/v1/payment-issues           usage:read    second payments on paid orders (status, venue, paging)
     GET    /api/admin/v1/audit                    audit:read    newest first, paginated
     GET    /api/admin/v1/webhooks                 webhooks:manage
     POST   /api/admin/v1/webhooks                 webhooks:manage  {url, events?} -> the signing secret, once
@@ -44,6 +45,7 @@ L, esc, tr = pages.L, pages.esc, i18n.tr
 
 P = "/api/admin/v1"
 VID = r"([A-Za-z0-9-]{1,64})"
+VID_RE = re.compile(r"[A-Za-z0-9-]{1,64}")
 HID = r"([0-9a-f-]{36})"
 PER_PAGE_DEFAULT, PER_PAGE_MAX, PAGE_MAX = 25, 100, 10_000
 UNTIL_MAX_MONTHS = 120
@@ -429,6 +431,24 @@ class Admin:
                "venues": items[(page - 1) * per: page * per], **self.page_of(items, page, per)}
         return json_response(out), None, {"month": out["month"], "venues": len(items)}
 
+    # ------------------------------------------------------------------ payment issues (second payments on paid orders)
+    def payment_issues(self, req, who: Caller):
+        """GET /payment-issues?status=open|resolved|all&venue=ID: what the engine recorded (engine.payment_issues), newest
+        first, paginated. Ids, the event and venue name, provider references and amounts; never buyer data."""
+        q = self.query(req, {"status", "venue", "page", "per_page"})
+        page, per = self.paging(q)
+        status = q.get("status") or "open"
+        if status not in (*self.engine.PAYMENT_ISSUE_STATUSES, "all"):
+            raise BadInput("admin.err_query", "status", name="status")
+        vid = q.get("venue") or None
+        if vid is not None and not VID_RE.fullmatch(vid):
+            raise BadInput("admin.err_query", "venue", name="venue")
+        got = self.engine.payment_issues(vid, status=None if status == "all" else status, limit=per,
+                                         offset=(page - 1) * per)
+        out = {"status": status, "open": got["open"], "issues": got["items"], "page": page, "per_page": per,
+               "total": got["total"], "has_more": page * per < got["total"]}
+        return json_response(out), vid, {"status": status, "page": page}
+
     # ------------------------------------------------------------------ audit
     def audit_log(self, req, who: Caller):
         q = self.query(req, {"page", "per_page", "action", "source", "target"})
@@ -560,6 +580,8 @@ class Admin:
         body = f"""
 <div class="adm" id="adm" data-max-months="{mx}">
 <h1>{L(lang, 'admin.title')}</h1>
+<p class="muted">{L(lang, 'admin.editor_links')} <a href="/admin/articles">{L(lang, 'admin.nav_articles')}</a> ·
+  <a href="/admin/partners">{L(lang, 'admin.nav_partners')}</a></p>
 <section id="adm-login" class="card" aria-labelledby="adm-login-h">
   <h2 id="adm-login-h">{L(lang, 'admin.login_h')}</h2>
   <p class="muted">{L(lang, 'admin.login_p')}</p>
@@ -647,6 +669,7 @@ def routes(app):
         ("DELETE", rf"{P}/venues/{VID}/plan", a.route("plans:write", "plan.revoke", a.plan_revoke)),
         ("GET", rf"{P}/plans/expiring", a.route("venues:read", "plans.expiring", a.expiring)),
         ("GET", rf"{P}/usage", a.route("usage:read", "usage.read", a.usage)),
+        ("GET", rf"{P}/payment-issues", a.route("usage:read", "payment_issues.read", a.payment_issues)),
         ("GET", rf"{P}/audit", a.route("audit:read", "audit.read", a.audit_log)),
         ("GET", rf"{P}/webhooks", a.route("webhooks:manage", "webhooks.list", a.hooks)),
         ("POST", rf"{P}/webhooks", a.route("webhooks:manage", "webhook.add", a.hook_add)),

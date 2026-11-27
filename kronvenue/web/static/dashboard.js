@@ -28,6 +28,7 @@
     totals.appendChild(stat(t('dash.due'), KV.money(d.month_total_due_bani)));
     totals.appendChild(stat(t('dash.free_left'), d.venue.free_events_left + ' / ' + d.venue.free_events_total));
     if (KV.consentDash) KV.consentDash.mount(totals); /* consentdash.js: news subscribers (counts, CSV export, settings) */
+    payIssues(d.payment_issues);
     var list = $('events');
     list.textContent = '';
     hallRows = {};
@@ -75,6 +76,24 @@
         var row = hallRows[x.event_id];
         if (row && row.e.status !== 'draft') row.actions.appendChild(hallLink(row.e, 'hall.view', 'hall.view_aria'));
       });
+    });
+  }
+
+  /* second payments on orders that were already paid (the engine records them once): a count and a list, shown only when
+     there is an open one. Text only. */
+  function payIssues(p) {
+    var box = $('pay-issues'), list = $('pay-issues-list');
+    if (!box || !list) return;
+    var open = p && p.open ? p.open : 0;
+    box.hidden = open === 0;
+    list.textContent = '';
+    if (!open) return;
+    $('pay-issues-h').textContent = t('dash.pay_issues_h', { n: open });
+    (p.items || []).forEach(function (x) {
+      list.appendChild(h('li', {}, t('dash.pay_issue_line', {
+        event: x.event_title, ref: x.psp_ref, when: KV.when(x.created_at), order: x.order_id,
+        amount: x.amount_bani === null || x.amount_bani === undefined ? t('dash.pay_issue_noamount') : KV.money(x.amount_bani)
+      })));
     });
   }
 

@@ -1,0 +1,15 @@
+{
+  "_comment": "Modelled on GET /products/{product-code} (ProductContent, status ACTIVE), docs.viator.com/partner-api/technical/. Invented values.",
+  "status": "ACTIVE",
+  "productCode": "123456P1",
+  "language": "en",
+  "createdAt": "2024-02-01T10:00:00.000Z",
+  "lastUpdatedAt": "2026-10-01T10:00:00.000Z",
+  "title": "From Brasov: Bran Castle, Rasnov Fortress and Peles Castle Day Trip",
+  "description": "Long supplier text that must never be stored.",
+  "itinerary": {"itineraryType": "STANDARD", "duration": {"fixedDurationInMinutes": 600}},
+  "pricingInfo": {"type": "PER_PERSON", "ageBands": []},
+  "productUrl": "https://www.viator.com/tours/Brasov/Bran-Rasnov-Peles-Day-Trip/d23067-123456P1?mcid=42383&pid=P00012345&medium=api&api_version=2.0",
+  "destinations": [{"ref": "23067", "primary": true}],
+  "tags": [21972]
+}

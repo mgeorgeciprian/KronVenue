@@ -67,8 +67,12 @@ RO = {
     "dir.bot_list_none": "Momentan niciunul.",
     # editor page
     "dir.adm_title": "Articole: aprobare",
-    "dir.adm_disabled": "Pagina editorului este oprită. Setează KRONVENUE_ADMIN_TOKEN pe server (cel puțin 20 de "
-                        "caractere aleatorii).",
+    "dir.adm_token_hint": "Un token de administrare kva_ cu dreptul content:write (pe server: scripts/admin.py "
+                          "create-token --scopes content:write). Vechiul KRONVENUE_ADMIN_TOKEN încă merge; înlocuiește-l.",
+    "dir.adm_scope": "Tokenul este valid, dar nu are dreptul content:write. Creează pe server un token de superuser cu "
+                     "acest drept.",
+    "dir.adm_nav": "Pagini de administrare", "dir.adm_nav_articles": "Articole",
+    "dir.adm_nav_partners": "Parteneri", "dir.adm_nav_admin": "Administrare platformă",
     "dir.adm_login_h": "Intră ca editor", "dir.adm_token": "Token de administrare", "dir.adm_login": "Intră",
     "dir.adm_bad": "Token greșit.", "dir.adm_logout": "Ieși",
     "dir.adm_policy_h": "De ce nu publicăm nimic automat",
@@ -149,8 +153,12 @@ EN = {
     "dir.bot_list_h": "Sites read now",
     "dir.bot_list_none": "None at the moment.",
     "dir.adm_title": "Articles: approval",
-    "dir.adm_disabled": "The editor page is switched off. Set KRONVENUE_ADMIN_TOKEN on the server (at least 20 random "
-                        "characters).",
+    "dir.adm_token_hint": "A kva_ admin token with the content:write scope (on the server: scripts/admin.py "
+                          "create-token --scopes content:write). The old KRONVENUE_ADMIN_TOKEN still works; replace it.",
+    "dir.adm_scope": "The token is valid but lacks the content:write scope. Create a superuser token with this scope on "
+                     "the server.",
+    "dir.adm_nav": "Admin pages", "dir.adm_nav_articles": "Articles",
+    "dir.adm_nav_partners": "Partners", "dir.adm_nav_admin": "Platform admin",
     "dir.adm_login_h": "Sign in as an editor", "dir.adm_token": "Admin token", "dir.adm_login": "Sign in",
     "dir.adm_bad": "Wrong token.", "dir.adm_logout": "Sign out",
     "dir.adm_policy_h": "Why nothing is published automatically",

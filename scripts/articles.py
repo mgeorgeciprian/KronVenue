@@ -7,6 +7,8 @@
 
 Nothing is published here, ever: an editor approves drafts at /admin/articles or with scripts/directory_admin.py.
 A published or rejected article is never overwritten; a template with fewer than 3 events makes no draft.
+The weekend draft also lists up to 4 partner products (facts and our /go/ link, from indexable partners that are
+switched on; docs/PARTNERS.md), read from the partner cache that scripts/partners_sync.py fills.
 
 Environment: KRONVENUE_DB, KRONVENUE_BASE_URL, TICKET_MASTER_SECRET (only to open the engine; nothing is signed here),
 ANTHROPIC_API_KEY (optional, with --ai).
@@ -27,6 +29,9 @@ from kronvenue.directory.catalog import Catalog  # noqa: E402
 from kronvenue.directory.claude import ClaudeClient  # noqa: E402
 from kronvenue.directory.store import Store  # noqa: E402
 from kronvenue.engine import Engine  # noqa: E402
+from kronvenue.partners import registry  # noqa: E402
+from kronvenue.partners.store import PartnerStore  # noqa: E402
+from kronvenue.partners.web import article_items  # noqa: E402
 
 
 def main(argv=None) -> int:
@@ -54,8 +59,10 @@ def main(argv=None) -> int:
             if not client.enabled:
                 print("AI intro off: ANTHROPIC_API_KEY is not set; using the template intro")
                 client = None
+        partner_items = article_items(PartnerStore(args.db), registry.build(os.environ))
         reports = build_drafts(Catalog(engine, store), store, base_url, now_utc(time.time), ai_client=client,
-                               templates=tuple(args.template or TEMPLATES), dry_run=args.dry_run)
+                               templates=tuple(args.template or TEMPLATES), dry_run=args.dry_run,
+                               partner_items=partner_items)
     except Exception as e:  # cron: one clear line, no traceback with data in it
         print(f"articles failed: {type(e).__name__}", file=sys.stderr)
         return 1

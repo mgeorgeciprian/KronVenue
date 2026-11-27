@@ -180,9 +180,10 @@ header.site nav a {
   font-weight: 600; font-size: var(--fs-sm); transition: background-color var(--ease);
 }
 header.site nav a:hover { background: var(--ink-wash); }
-body[data-page="start"] header.site nav a[href="/start"],
-body[data-page="dashboard"] header.site nav a[href="/dashboard"],
-body[data-page="door"] header.site nav a[href="/dashboard"] { box-shadow: inset 0 -3px 0 var(--mint); border-radius: var(--r-btn) var(--r-btn) 0 0; }
+body[data-page="start"] header.site nav > a[href="/start"],
+body[data-page="dashboard"] header.site nav > a[href="/dashboard"],
+body[data-page="door"] header.site nav > a[href="/dashboard"],
+header.site .vmenu-btn[data-current="true"] { box-shadow: inset 0 -3px 0 var(--mint); border-radius: var(--r-btn) var(--r-btn) 0 0; }
 header.site .brand {
   display: inline-flex; align-items: center; gap: var(--s2); font-weight: 800; font-size: var(--fs-lg);
   letter-spacing: -.03em; color: #fff; min-height: 44px;
@@ -218,6 +219,47 @@ header.site nav .theme > span {
 header.site nav .theme[aria-pressed="true"] > span { transform: rotate(180deg); }
 header.site nav .theme:hover { background: var(--mint); border-color: var(--mint); color: var(--on-mint); }
 header.site nav .theme:focus-visible { outline: 3px solid var(--mint); outline-offset: 2px; }
+/* venue menu (pages.venue_menu, driven by common.js): shown only while the tab holds a venue key; it then replaces the
+   three direct venue links. A button with aria-expanded opens a panel of grouped links on the ink surface. */
+header.site .vmenu { position: relative; }
+header.site .vmenu-btn {
+  display: inline-flex; align-items: center; gap: var(--s2); min-height: 44px; padding: 0 var(--s3); margin: 0;
+  border: 0; border-radius: var(--r-btn); background: transparent; color: var(--ink-fg); cursor: pointer;
+  font: inherit; font-weight: 600; font-size: var(--fs-sm); transition: background-color var(--ease);
+}
+header.site .vmenu-btn:hover, header.site .vmenu-btn[aria-expanded="true"] { background: var(--ink-wash); }
+header.site .vmenu-btn:focus-visible { outline: 3px solid var(--mint); outline-offset: 2px; }
+header.site .vm-caret {   /* a chevron drawn with two borders; it turns over when the panel is open */
+  width: 8px; height: 8px; margin-top: -4px; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor;
+  transform: rotate(45deg); transition: transform var(--ease);
+}
+header.site .vmenu-btn[aria-expanded="true"] .vm-caret { transform: rotate(225deg); margin-top: 4px; }
+header.site .vmenu-panel {
+  position: absolute; z-index: 40; top: calc(100% + var(--s1)); right: 0; width: 21rem; max-width: calc(100vw - 2 * var(--gutter));
+  max-height: calc(100vh - 80px); max-height: calc(100dvh - 80px); overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--s2); background: var(--ink-bg); color: var(--ink-fg);
+  border: 1px solid var(--ink-line-strong); border-radius: var(--r-card); box-shadow: var(--shadow);
+}
+header.site .vmenu-panel ul { list-style: none; margin: 0; padding: 0; }
+header.site .vmenu-panel li { max-width: none; }
+header.site .vm-h {
+  margin: var(--s3) var(--s3) var(--s1); font-size: var(--fs-xs); font-weight: 700; letter-spacing: .08em;
+  text-transform: uppercase; color: var(--ink-muted);
+}
+header.site .vm-h:first-child { margin-top: var(--s1); }
+header.site .vmenu-panel a, header.site .vm-hint {
+  display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px;
+  min-height: 48px; padding: var(--s2) var(--s3); border-radius: var(--r-btn); font-size: var(--fs-md); font-weight: 600;
+}
+header.site .vmenu-panel a:focus-visible { outline-offset: -3px; }
+header.site .vmenu-panel a[aria-current="page"] { box-shadow: inset 3px 0 0 var(--mint); background: var(--ink-wash); }
+header.site .vm-label, header.site .vm-sub { overflow-wrap: anywhere; }
+header.site .vm-sub { font-size: var(--fs-sm); font-weight: 400; color: var(--ink-muted); }
+header.site .vm-hint { border: 1.5px dashed var(--ink-line-strong); margin: var(--s1) 0; }   /* not a link: dashed, never a button look */
+@media (forced-colors: active) {
+  header.site .vmenu-panel { border-color: CanvasText; }
+  header.site .vm-caret { border-color: ButtonText; }
+}
 @media (max-width: 599px) {
   header.site nav .theme { margin-left: auto; margin-right: var(--s3); }
   header.site .bar { position: relative; flex-direction: column; align-items: stretch; gap: 0; padding-block: var(--s1) 0; }
@@ -225,7 +267,19 @@ header.site nav .theme:focus-visible { outline: 3px solid var(--mint); outline-o
   header.site nav { margin-inline: calc(var(--s3) * -1); }
   /* on a phone the pill rides on the brand row and the three links get their own row */
   header.site nav a.lang { position: absolute; top: 10px; right: max(var(--gutter), env(safe-area-inset-right)); margin: 0; }
+  /* the panel spans the header's width under the link row */
+  header.site .vmenu { position: static; }
+  header.site .vmenu-panel {
+    top: 100%; left: max(var(--gutter), env(safe-area-inset-left)); right: max(var(--gutter), env(safe-area-inset-right));
+    width: auto; max-width: none;
+    max-height: calc(100vh - 108px - env(safe-area-inset-top)); max-height: calc(100dvh - 108px - env(safe-area-inset-top));
+  }
 }
+/* dashboard: open payment issues (a buyer paid twice). A warning card: the amber wash and border, and a "!" glyph */
+.card.pay-issues { background: var(--warn-wash); border: 2px solid var(--warn); }
+.card.pay-issues > h2 { margin-top: 0; color: var(--warn); }
+.card.pay-issues > h2::before { content: "! "; font-weight: 900; }
+.card.pay-issues li { overflow-wrap: anywhere; }
 footer.site {
   background: var(--ink-bg); color: var(--ink-muted); font-size: var(--fs-sm); border-top: 1px solid var(--ink-edge);
   padding: var(--s6) 0 calc(var(--s6) + env(safe-area-inset-bottom));

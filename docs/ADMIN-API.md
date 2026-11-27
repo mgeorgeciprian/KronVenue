@@ -65,8 +65,15 @@ store, check the CRM works (`GET /api/admin/v1/me`), then `revoke-token OLD_ID -
 | `usage:read` | `GET /usage` |
 | `audit:read` | `GET /audit` |
 | `webhooks:manage` | `GET`, `POST /webhooks`, `DELETE /webhooks/{id}` (superuser only) |
+| `content:write` | the editor pages `/admin/articles` (approve, unpublish, reject guide articles) and `/admin/partners` (partner products: hide, show, add a GetYourGuide / Civitatis link, clicks per day) (superuser only) |
 
 `GET /me` works with any valid token.
+
+A token for the editor pages only:
+
+```sh
+python3 scripts/admin.py create-token --email owner@example.com --name Editor --scopes content:write --expires-days 7 --yes
+```
 
 ## 3. Calling the API (any HTTP client, any CRM)
 
@@ -189,6 +196,27 @@ non-trial events), `gross_bani`, `buyer_fees_bani`, `commission_bani`, `flat_fee
 curl -sS "$KV/usage?month=2026-11&per_page=100" -H "Authorization: Bearer $KV_ADMIN_TOKEN"
 ```
 
+### GET /payment-issues (scope usage:read)
+
+Second payments on orders that were already paid: the payment webhook brought a **new** event (`psp_event_id`) with a
+payment reference (`psp_ref`) other than the order's own, so the buyer was charged twice. The order and its tickets do
+not change; the payment is recorded **once** (a replay of the same event, or another event for the same `psp_ref`,
+adds nothing), whatever its amount, as kind `duplicate_payment` with status `open`. The venue sees the open ones on its
+dashboard. Nothing is refunded automatically: refund the second payment at the payment provider. There is no "resolve"
+call yet: after the refund, set `status = 'resolved'` in `payment_exceptions` on the server (the table is in
+`migrations/012_payment_exceptions.sql`).
+
+```sh
+curl -sS "$KV/payment-issues?status=open&page=1&per_page=25" -H "Authorization: Bearer $KV_ADMIN_TOKEN"
+```
+
+Query: `status` = `open` (default) | `resolved` | `all`; `venue` (a venue id); `page`, `per_page`. Newest first.
+Answer: `{"status", "open" (open issues in the filter's venues), "issues": [{"id", "kind", "status", "created_at",
+"order_id", "event_id", "event_title", "venue_id", "venue_name", "psp_event_id", "psp_ref" (the second payment: refund
+this one), "first_psp_ref" (the payment that paid the order), "amount_bani" (what the provider said it collected; null
+if it did not say), "order_total_bani"}], "page", "per_page", "total", "has_more"}`. No buyer personal data. Audited as
+`payment_issues.read`.
+
 ### GET /audit (scope audit:read)
 
 Newest first, paginated, optional filters `action` (for example `plan.grant`), `source` (`token`, `env-token`, `cli`)
@@ -310,17 +338,28 @@ with an in-page confirmation, plans that expire soon, and the audit log. It show
 Use a short-lived token for the page (for example `--expires-days 7`), not the CRM's token. The page is `noindex` and
 loads only its own script (`/static/admin.js`; no inline script, CSP-safe).
 
-## 6. The legacy environment token (KRONVENUE_ADMIN_TOKEN)
+## 6. The editor pages and the legacy environment token (KRONVENUE_ADMIN_TOKEN)
 
-The directory editor (`/admin/articles`) uses the environment variable `KRONVENUE_ADMIN_TOKEN`. Until that page moves
-to admin tokens, the admin API **also** accepts that value as a superuser with every scope; such calls are audited with
-source `env-token`, and the `/admin` page shows a warning. Replace it: create a superuser token, use it everywhere, then
-remove `KRONVENUE_ADMIN_TOKEN` from the environment (an empty or shorter-than-20-characters value is never accepted).
+`/admin/articles` and `/admin/partners` go through the same gate (`admin_auth.require_admin`) with the scope
+`content:write`. Sign in by pasting a `kva_` token into the form: it is checked like an API call (expiry, revocation,
+disabled admin, IP allowlist, scope, the failed-token limits; the form adds its own limit of 5 failures per 15 minutes
+per IP) and the sign-in is audited (`editor.login`). The session is a cookie (8 hours, `HttpOnly`,
+`SameSite=Strict`, `Path=/admin`) that holds the token's **id** and an HMAC keyed from `TICKET_MASTER_SECRET`, never
+the token; every request checks the token again, so revoking it (or disabling the admin) ends its sessions at once.
+Every form has a CSRF value. Every change is audited (`article.approve`, `article.unpublish`, `article.reject`,
+`partner.add`, `partner.hide`, `partner.show`); page views are not. Scripts may send `Authorization: Bearer <token>`
+instead of the cookie. A token without `content:write` (or of a support user) gets 403.
+
+The admin API and the editor pages **also** accept the old environment token `KRONVENUE_ADMIN_TOKEN` as a superuser
+with every scope; such calls are audited with source `env-token`, and the `/admin` page shows a warning. A session made
+with it ends when the variable changes. Replace it: create a superuser token, use it everywhere, then remove
+`KRONVENUE_ADMIN_TOKEN` from the environment (an empty or shorter-than-20-characters value is never accepted).
 
 ## 7. Security advice
 
 - **Least privilege.** The CRM needs `venues:read,plans:write` (plus `usage:read` for invoices). Give
-  `webhooks:manage` and `audit:read` only to a token you use by hand, and use a `support` user for people who only look.
+  `webhooks:manage` and `audit:read` only to a token you use by hand, `content:write` only to the editor's
+  short-lived token, and use a `support` user for people who only look.
 - **Short expiry and rotation.** 90 days for the CRM, a few days for the `/admin` page; rotate before expiry (create,
   switch, check `GET /me`, revoke the old one). `list-tokens` shows the last use of each token: revoke what is unused.
 - **IP allowlist.** Pin the CRM's token to the CRM server's public address (`--ip 203.0.113.10`, repeat for more). If

@@ -97,7 +97,7 @@ Environment (the same as the web app plus):
 | `KRONVENUE_DB` | SQLite file (the app's) |
 | `KRONVENUE_BASE_URL` | The public site, e.g. `https://bilete.example.ro`. The User-Agent links to `<base>/bot`, so set it before the first crawl |
 | `KRONVENUE_BOT_CONTACT` | The opt-out / takedown e-mail shown on `/bot` |
-| `KRONVENUE_ADMIN_TOKEN` | 20+ random characters; without it `/admin/articles` is off (403). Failed tokens: 5 per 15 min per IP |
+| `KRONVENUE_ADMIN_TOKEN` | Legacy only. `/admin/articles` signs in with a `kva_` admin token with the scope `content:write` (`docs/ADMIN-API.md` section 6); this variable (20+ characters) is still accepted until you remove it. Failed tokens: 5 per 15 min per IP on the form, plus the admin API's limits |
 | `KRONVENUE_CRAWL_LOCK` | Lock file (default `kronvenue-crawl.lock` next to the database) |
 | `ANTHROPIC_API_KEY` | Optional; only `scripts/articles.py --ai` uses it (model `claude-opus-5-5`) |
 
@@ -142,8 +142,10 @@ schtasks /Create /TN "KronVenue\Articles weekend" /TR "C:\kronvenue\articles.cmd
 ## Editor workflow
 
 1. `scripts/articles.py` (cron) creates or refreshes drafts.
-2. Sign in at `/admin/articles` with the admin token (cookie session: 8 hours, HttpOnly, SameSite=Strict, an HMAC of
-   the token, never the token itself; every action has a CSRF value). Scripts may send `Authorization: Bearer <token>`.
+2. Sign in at `/admin/articles` with a `kva_` token that has `content:write` (cookie session: 8 hours, HttpOnly,
+   SameSite=Strict, the token's id and an HMAC, never the token itself, checked again on every request; every action
+   has a CSRF value and is audited). Scripts may send `Authorization: Bearer <token>`. The weekend draft may also list
+   up to 4 partner products as facts (`docs/PARTNERS.md`); they too wait for the editor's approval.
 3. Open the preview, read every line, check dates and links on the organisers' pages, improve the text where you know
    more, then approve with your name. Reject thin or repetitive drafts.
 4. A published article shows its date, sources and links, a canonical URL, Open Graph tags and Article JSON-LD, and
