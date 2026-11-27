@@ -1,0 +1,94 @@
+/* Price cards and ticket categories (ext_prices.py, ext_members.py): the buyer's category picker and member box on the event page,
+   the category on the ticket stub, the venue's /prices and /members pages and the small format + card edit in a dashboard row.
+   Tokens only (app.css): no colour is written here. */
+
+/* ---- shared form bits: selects and the CSV textarea look like the other fields */
+.prices select, .pc-page select, .pc-dash select, .pc-page textarea {
+  display: block; width: 100%; min-height: 48px; padding: var(--s2) var(--s3); font: inherit; font-size: var(--fs-md); color: var(--fg);
+  background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field);
+}
+.pc-page textarea { min-height: 10rem; font-family: var(--mono); font-size: var(--fs-sm); resize: vertical; }
+.prices select:focus-visible, .pc-page select:focus-visible, .pc-dash select:focus-visible, .pc-page textarea:focus-visible {
+  outline: 3px solid var(--focus); outline-offset: 1px; border-color: var(--focus);
+}
+.plain { list-style: none; padding: 0; margin: 0; }
+
+/* ---- event page: one row per category (name and badge, price, stepper) */
+.prices h2 { margin-top: 0; }
+.prices .cat-facts { margin: 0 0 var(--s3); font-size: var(--fs-sm); }
+.prices .cat-rows, .prices .cat-seats { display: grid; gap: var(--s3); }
+.prices .cat-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name price" "qty qty";
+  gap: var(--s2) var(--s3); align-items: center; padding-top: var(--s3); border-top: 1px dashed var(--line); max-width: none;
+}
+.prices .cat-row:first-child { border-top: 0; padding-top: 0; }
+.prices .cat-name { grid-area: name; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); min-width: 0; }
+.prices .cat-name label { margin: 0; overflow-wrap: anywhere; }
+.prices .cat-price { grid-area: price; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.prices .cat-row .qty { grid-area: qty; }
+@media (min-width: 560px) {
+  .prices .cat-row { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "name price qty"; }
+}
+.prices .cat-seat { display: grid; gap: var(--s1); max-width: none; }
+.prices .cat-seat label { margin: 0; }
+.id-badge { border-style: dashed; }
+.prices .member-box { margin-top: var(--s4); border-top: 1px dashed var(--line-strong); padding-top: var(--s2); }
+.prices .member-box > summary {
+  min-height: 48px; display: flex; align-items: center; cursor: pointer; font-weight: 700; color: var(--link);
+}
+.prices .member-form { display: grid; gap: var(--s2); padding-top: var(--s2); }
+.prices .member-on { margin: var(--s4) 0 0; }
+.prices .member-on p { margin: 0 0 var(--s2); }
+.price-sum { display: grid; gap: var(--s2); margin: 0 0 var(--s3); }
+.price-sum li { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--s2); padding-top: var(--s2); border-top: 1px dashed var(--line); max-width: none; }
+.price-sum li:first-child { border-top: 0; padding-top: 0; }
+.price-sum li > span { flex: 1 1 12rem; min-width: 0; overflow-wrap: anywhere; }
+.price-sum strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pc-off { display: none !important; }
+
+/* ---- ticket page: the category on the stub (dark slate surface) */
+.ticket .ticket-cat { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: var(--s2) 0 0; color: var(--ink-fg); }
+
+/* ---- venue pages (/prices, /members) */
+.pc-page .pc-list { display: grid; gap: var(--s3); }
+.pc-page .pc-list > li { max-width: none; }
+.pc-page .pc-rows { display: grid; gap: var(--s3); margin: 0 0 var(--s3); }
+.pc-page .pc-rows > li {
+  display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); align-items: end;
+  padding: var(--s3); border: 1.5px solid var(--line); border-radius: var(--r-field); max-width: none;
+}
+.pc-page .pc-rows label { font-size: var(--fs-sm); margin-bottom: 2px; }
+.pc-page .pc-rows input, .pc-page .pc-rows select { min-height: 44px; }
+.pc-page .pc-rows .pc-days { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); border: 0; padding: 0; margin: 0; }
+.pc-page .pc-rows .pc-days legend { font-size: var(--fs-sm); font-weight: 700; padding: 0; margin-bottom: 2px; }
+.pc-page .pc-rows .pc-days label { display: inline-flex; align-items: center; gap: var(--s1); min-height: 44px; font-weight: 500; }
+.pc-page .pc-rows .pc-days input { width: 20px; height: 20px; min-height: 0; accent-color: var(--green); }
+.pc-page .pc-rows .pc-check { display: flex; align-items: center; gap: var(--s2); min-height: 44px; }
+.pc-page .pc-rows .pc-check input { width: 22px; height: 22px; min-height: 0; accent-color: var(--green); }
+.pc-page .pc-rows .pc-check label { margin: 0; font-weight: 500; }
+.pc-page .pc-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); min-width: 0; }
+.pc-page .pc-cols > * { min-width: 0; }
+.pc-page .panel { grid-template-columns: minmax(0, 1fr); }     /* a wide preview table scrolls in its box, the page never does */
+.pc-page .pc-editor fieldset { border: 1.5px solid var(--line-strong); border-radius: var(--r-card); padding: var(--s3) var(--s4); margin: 0; min-width: 0; }
+.pc-page .pc-editor legend { font-weight: 800; padding: 0 var(--s1); }
+@media (min-width: 960px) { .pc-page .pc-cols { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: var(--s6); align-items: start; } }
+.pc-page .pc-preview { position: sticky; top: var(--s4); }
+.pc-scroll { overflow-x: auto; max-width: 100%; }
+table.pc-grid { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; margin: 0 0 var(--s3); }
+table.pc-grid caption { text-align: left; font-weight: 800; padding: var(--s2) 0; }
+table.pc-grid th, table.pc-grid td { padding: var(--s2); border-bottom: 1px solid var(--line); text-align: right; white-space: nowrap; }
+table.pc-grid th:first-child, table.pc-grid td:first-child { text-align: left; white-space: normal; }
+table.pc-grid thead th { border-bottom: 2px solid var(--fg); font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .06em; }
+table.pc-grid td.zero { color: var(--muted); }
+.pc-page .pc-steps { margin: 0; padding-left: 1.2rem; }
+.pc-page .pc-steps li { max-width: none; }
+.pc-page .pc-errors { margin: 0; padding-left: 1.2rem; color: var(--bad); }
+.pc-page .pc-toolbar { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: end; }
+.pc-page .pc-toolbar .field { flex: 1 1 12rem; margin: 0; }
+.pc-page .pc-member { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); align-items: center; }
+.pc-page .pc-member .pc-who { overflow-wrap: anywhere; }
+
+/* ---- dashboard row: format and price card */
+.pc-dash { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); margin-top: var(--s3); }
+.pc-dash .field { margin: 0; }
+.pc-dash .msg { grid-column: 1 / -1; }

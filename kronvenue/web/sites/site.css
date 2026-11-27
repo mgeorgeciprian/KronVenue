@@ -35,6 +35,9 @@ header.site { border-top: 6px solid var(--kv-accent); border-bottom: 1px solid v
 header.site .bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-block: 8px; }
 .brand { font-weight: 800; font-size: 1.2rem; color: var(--kv-fg); text-decoration: none; padding-block: 8px; overflow-wrap: anywhere; }
 .brand:hover { text-decoration: underline; }
+/* the venue's logo (Brand plan): a wide one stands alone, a square one sits next to the name */
+.brand:has(img) { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.brand img.logo { display: block; flex: none; height: 44px; width: auto; max-width: min(260px, 60vw); object-fit: contain; }
 a.lang {
   display: inline-flex; align-items: center; justify-content: center; min-width: 44px; min-height: 44px; padding: 4px 12px;
   border: 2px solid var(--kv-link); border-radius: 8px; font-weight: 700; text-decoration: none;

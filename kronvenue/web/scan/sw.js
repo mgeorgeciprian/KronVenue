@@ -1,6 +1,6 @@
 // KronVenue scanner service worker: caches the app shell and jsQR so scanning works offline.
 // API calls (/api/...) are never intercepted or cached.
-const VERSION = 'kv-scan-v1';
+const VERSION = 'kv-scan-v2';   // v2: ticket categories and the "Check ID" banner (index.html, scan.js, scan.css)
 const JSQR_URL = 'https://cdnjs.cloudflare.com/ajax/libs/jsQR/1.4.0/jsQR.min.js';
 const SHELL = [
   './',

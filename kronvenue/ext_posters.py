@@ -222,11 +222,12 @@ def sniff(data: bytes) -> str | None:
     return None
 
 
-def _check_dims(w: int, h: int) -> None:
-    if w < MIN_SIDE or h < MIN_SIDE:
-        raise ImageError("poster.v_small", w=w, h=h, min=MIN_SIDE)
-    if w > MAX_SIDE or h > MAX_SIDE:
-        raise ImageError("poster.v_large", w=w, h=h, max=MAX_SIDE)
+def _check_dims(w: int, h: int, sides: tuple[int, int] = (MIN_SIDE, MAX_SIDE)) -> None:
+    lo, hi = sides
+    if w < lo or h < lo:
+        raise ImageError("poster.v_small", w=w, h=h, min=lo)
+    if w > hi or h > hi:
+        raise ImageError("poster.v_large", w=w, h=h, max=hi)
 
 
 def _corrupt() -> ImageError:
@@ -257,7 +258,7 @@ def _png_raw_size(w: int, h: int, color: int, depth: int, interlace: int) -> int
     return sum(one((w - x0 + dx - 1) // dx, (h - y0 + dy - 1) // dy) for x0, y0, dx, dy in _ADAM7)
 
 
-def _parse_png(data: bytes) -> tuple[int, int, bytes]:
+def _parse_png(data: bytes, sides: tuple[int, int] = (MIN_SIDE, MAX_SIDE)) -> tuple[int, int, bytes]:
     n, pos = len(data), len(_PNG_SIG)
     view = memoryview(data)
     kept = [_PNG_SIG]
@@ -283,7 +284,7 @@ def _parse_png(data: bytes) -> tuple[int, int, bytes]:
             if (width < 1 or height < 1 or depth not in _PNG_DEPTHS.get(color, ()) or comp or filt
                     or interlace not in (0, 1)):
                 raise _corrupt()
-            _check_dims(width, height)                          # before anything is decompressed
+            _check_dims(width, height, sides)                   # before anything is decompressed
             first = False
         elif ctype == b"IHDR":
             raise _corrupt()
@@ -370,7 +371,7 @@ def _orientation_segment(orientation: int) -> bytes:
     return b"\xff\xe1" + struct.pack(">H", len(payload) + 2) + payload
 
 
-def _parse_jpeg(data: bytes) -> tuple[int, int, bytes]:
+def _parse_jpeg(data: bytes, sides: tuple[int, int] = (MIN_SIDE, MAX_SIDE)) -> tuple[int, int, bytes]:
     n = len(data)
     out = [b"\xff\xd8"]
     pos = 2
@@ -413,7 +414,7 @@ def _parse_jpeg(data: bytes) -> tuple[int, int, bytes]:
                 raise _corrupt()
             if precision != 8:
                 raise ImageError("poster.v_unsupported")
-            _check_dims(w, h)
+            _check_dims(w, h, sides)
             size = (w, h)
             out.append(segment)
         elif marker == 0xDA:                                    # start of scan: entropy-coded data follows
@@ -457,7 +458,8 @@ def _riff_chunk(fourcc: bytes, body: bytes) -> bytes:
     return fourcc + struct.pack("<I", len(body)) + body + (b"\x00" if len(body) & 1 else b"")
 
 
-def _parse_webp(data: bytes) -> tuple[int, int, bytes]:
+def _parse_webp(data: bytes, sides: tuple[int, int] = (MIN_SIDE, MAX_SIDE)) -> tuple[int, int, bytes]:
+    # `sides` only keeps the parsers' signatures alike: a WebP header is tiny, its size is checked by parse_image
     n = len(data)
     if n < 20:
         raise _corrupt()
@@ -522,16 +524,18 @@ def _parse_webp(data: bytes) -> tuple[int, int, bytes]:
 _PARSERS = {"image/png": _parse_png, "image/jpeg": _parse_jpeg, "image/webp": _parse_webp}
 
 
-def parse_image(data: bytes) -> Parsed:
-    """Validate an upload from its bytes and return the clean file to store. Raises ImageError."""
+def parse_image(data: bytes, *, min_side: int = MIN_SIDE, max_side: int = MAX_SIDE) -> Parsed:
+    """Validate an upload from its bytes and return the clean file to store. Raises ImageError. `min_side`/`max_side`
+    let another kind of image use the same parser with its own size rule (the venue logo in ext_sites: 64 to 2000 px)."""
+    sides = (min_side, max_side)
     mime = sniff(data)
     if mime is None:
         raise ImageError("poster.v_type")
     try:
-        w, h, clean = _PARSERS[mime](data)
+        w, h, clean = _PARSERS[mime](data, sides)
     except (struct.error, IndexError, ValueError, OverflowError, zlib.error):
         raise _corrupt() from None
-    _check_dims(w, h)
+    _check_dims(w, h, sides)
     return Parsed(mime, w, h, clean)
 
 

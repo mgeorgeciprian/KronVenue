@@ -25,6 +25,8 @@
       err_fields: 'Completează ID-ul locației și codul de 6 cifre.', cam_denied: 'Camera nu este disponibilă. Folosește codul manual.',
       cam_starting: 'Se pornește camera…', session_expired: 'Sesiune expirată sau post revocat. Autentifică-te din nou.', lang_btn: 'EN',
       server_error: 'Eroare de server. Încearcă din nou.', pick: 'Alege',
+      // the same words as kronvenue/age.py (tests/test_age.py keeps them equal)
+      age_check: 'Verifică vârsta: {n}+', age_hint: 'Cere un act de identitate înainte să predai produsul.',
     },
     en: {
       skip: 'Skip to content', logout: 'Log out', login_title: 'Station login',
@@ -42,6 +44,7 @@
       err_fields: 'Enter the venue ID and the 6-digit code.', cam_denied: 'Camera unavailable. Use the manual code.',
       cam_starting: 'Starting camera…', session_expired: 'Session expired or station revoked. Please log in again.', lang_btn: 'RO',
       server_error: 'Server error. Try again.', pick: 'Choose',
+      age_check: 'Check age: {n}+', age_hint: 'Ask for ID before you hand it over.',
     },
   };
   var lang = 'ro';
@@ -156,6 +159,10 @@
     box.className = 'result ' + st[0];
     $('result-icon').textContent = st[1];
     var v = data && data.voucher;
+    // an item marked "contains alcohol (18+)": a large "Check age" banner on the accepted AND the already-used screen
+    var age = (kind === 'accepted' || kind === 'already_redeemed') && v && v.age_check ? v.age_check : 0;
+    $('result-age').hidden = !age;
+    $('result-age').textContent = age ? t('age_check', { n: age }) : '';
     if (kind === 'network') {
       $('result-title').textContent = t('err_net');
       $('result-sub').textContent = '';
@@ -166,6 +173,7 @@
       var more = t('hint_' + kind);
       if (kind === 'accepted' && data.repeat) more = t('hint_repeat');
       if (kind === 'already_redeemed' && data.redeemed_at) more = t('hint_already_redeemed') + ' ' + t('used_at', { t: clock(data.redeemed_at) });
+      if (age && kind === 'accepted') more = t('age_hint') + ' ' + more;
       $('result-more').textContent = more;
     }
     box.hidden = false;

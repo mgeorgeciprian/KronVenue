@@ -16,6 +16,7 @@ import re
 from datetime import datetime, timedelta, timezone
 
 from . import buyer, i18n, pricing  # noqa: F401  (importing buyer registers the buyer.* texts used below)
+from . import whitelabel_text  # noqa: F401  (registers the wl.* texts: the dashboard links to the site settings page)
 from .i18n import MONTHS, tr
 
 QR_LIB_URL = "https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"
@@ -67,14 +68,22 @@ def fmt_when(iso: str, lang: str = "ro") -> str:
 # --------------------------------------------------------------------------- layout
 
 def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noindex: bool = False,
-           page: str = "", styles=(), head: str = "") -> str:
+           page: str = "", styles=(), head: str = "", brand: dict | None = None) -> str:
     """`title` is raw text (escaped here once). `styles` are extra stylesheets from /static/ (seatmap.css).
-    `head` is ready-made markup for the head (Open Graph tags from ext_posters; its values are escaped by the caller)."""
+    `head` is ready-made markup for the head (Open Graph tags from ext_posters; its values are escaped by the caller).
+    `brand` (ext_sites, a venue with an active Brand plan): its stylesheet, header mark, footer, name and colour replace
+    the KronVenue ones; 'header' and 'footer' are markup escaped by ext_sites."""
     other = "en" if lang == "ro" else "ro"
     robots = '<meta name="robots" content="noindex, nofollow">' if noindex else ""
     if head:
         robots = f"{robots}\n{head}" if robots else head
     extra_css = "".join(f'\n<link rel="stylesheet" href="/static/{esc(s)}">' for s in styles)
+    b = brand or {}
+    if b.get("css"):
+        extra_css += f'\n<link rel="stylesheet" href="{esc(b["css"])}">'
+    icon = f'href="{esc(b["icon"])}"' if b.get("icon") else 'href="/scan/icon.svg" type="image/svg+xml"'
+    mark = b.get("header") or '<a class="brand" href="/"><span class="dot" aria-hidden="true"></span>KronVenue</a>'
+    footer = b.get("footer") or L(lang, "footer.text")
     ext = "".join(f'<script src="{esc(u)}" crossorigin="anonymous" referrerpolicy="no-referrer"></script>'
                   for u in ext_scripts)
     own = "".join(f'<script src="/static/{esc(s)}" defer></script>' for s in ("i18n.js", "common.js", *scripts))
@@ -84,17 +93,17 @@ def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noin
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#1e252b">
-<title>{esc(title)} - KronVenue</title>
+<meta name="theme-color" content="{esc(b.get('theme_color') or '#1e252b')}">
+<title>{esc(title)} - {esc(b.get('name') or 'KronVenue')}</title>
 {robots}
-<link rel="icon" href="/scan/icon.svg" type="image/svg+xml">
+<link rel="icon" {icon}>
 <link rel="stylesheet" href="/static/app.css">{extra_css}
 </head>
-<body data-page="{esc(page)}">
+<body data-page="{esc(page)}"{' data-brand="venue"' if brand else ''}>
 <a class="skip" href="#main">{L(lang, 'a11y.skip')}</a>
 <header class="site">
   <div class="wrap bar">
-    <a class="brand" href="/"><span class="dot" aria-hidden="true"></span>KronVenue</a>
+    {mark}
     <nav aria-label="{L(lang, 'nav.aria')}">
       <a href="/start">{L(lang, 'nav.start')}</a>
       <a href="/dashboard">{L(lang, 'nav.dash')}</a>
@@ -108,7 +117,7 @@ def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noin
 <main id="main" class="wrap" tabindex="-1">
 {body}
 </main>
-<footer class="site"><div class="wrap">{L(lang, 'footer.text')}</div></footer>
+<footer class="site"><div class="wrap">{footer}</div></footer>
 {ext}{own}
 </body>
 </html>
@@ -419,6 +428,7 @@ def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, sea
   {media.get('bundles', '')}
   {buyer_fields}
   <p class="hint" id="buyer-privacy">{L(lang, 'buyer.privacy')}</p>
+  {media.get('consent', '')}
   {sum_block}
   {withdraw}
   <p class="error" id="buy-err" role="alert"></p>
@@ -444,7 +454,7 @@ def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, sea
                   scripts=("validate.js", *(("seatmap.js", "event.js") if seated else ("event.js",)),
                            *media.get("scripts", ())),
                   noindex=ev["visibility"] == "private", page="event", styles=("seatmap.css",) if seated else (),
-                  head=media.get("head", ""))
+                  head=media.get("head", ""), brand=media.get("brand"))
 
 
 # --------------------------------------------------------------------------- ticket page
@@ -455,16 +465,20 @@ def _seat_text(lang: str, seat: dict) -> str:
     return ext_seating.seat_text(lang, seat)
 
 
-def ticket_page(lang: str, order: dict, event: dict | None, extras: list | None = None) -> str:
+def ticket_page(lang: str, order: dict, event: dict | None, extras: list | None = None,
+                brand: dict | None = None) -> str:
     """`extras` come from extensions (ext_wallet) as a list of dicts {'per_ticket': {ticket_id: html}, 'after': html,
-    'styles': (css names,)}; the html is built by the extension and escaped there."""
+    'styles': (css names,)}; the html is built by the extension and escaped there. `brand`: see `layout`."""
     ev = event or {}
     per_ticket: dict = {}
     after, extra_styles = "", ()
+    only_body, h1_key = "", "ticket.h"      # an order WITHOUT tickets (a food & drinks pre-order): its own body and heading
     for ex in extras or ():
         per_ticket.update(ex.get("per_ticket") or {})
         after += ex.get("after") or ""
         extra_styles += tuple(ex.get("styles") or ())
+        only_body += ex.get("body") or ""
+        h1_key = ex.get("h1") or h1_key
     title = ev.get("title", "")
     when = fmt_when(ev.get("starts_at", ""), lang) if ev.get("starts_at") else ""
     status = order["status"]
@@ -495,8 +509,9 @@ def ticket_page(lang: str, order: dict, event: dict | None, extras: list | None 
                 f'<p class="muted">{L(lang, "ticket.code")}</p><code class="code">{esc(t["token"])}</code>'
                 f'{per_ticket.get(t["id"], "")}</li>')
         if not cards:
-            inner = f'<section class="card"><h2>{L(lang, "ticket.other_h")}</h2></section>'
+            inner = only_body or f'<section class="card"><h2>{L(lang, "ticket.other_h")}</h2></section>'
         else:
+            h1_key = "ticket.h"
             inner = (f'<p>{L(lang, "ticket.show")}</p><ul class="tickets">{"".join(cards)}</ul>'
                      f'<p class="muted">{L(lang, "ticket.save")}</p>{after}')
     elif status == "pending":
@@ -507,12 +522,14 @@ def ticket_page(lang: str, order: dict, event: dict | None, extras: list | None 
                  f'<p><a class="btn" href="/e/{esc(order["event_id"])}">{L(lang, "ticket.event_page")}</a></p></section>')
     else:
         inner = f'<section class="card"><h2>{L(lang, "ticket.other_h")}</h2></section>'
+    if status != "paid":
+        h1_key = "ticket.h"
     body = (f'<div id="ticketpage" data-order-id="{esc(order["id"])}" data-status="{esc(status)}">'
-            f'<h1>{L(lang, "ticket.h")}</h1>{head}{inner}</div>')
+            f'<h1>{L(lang, h1_key)}</h1>{head}{inner}</div>')
     seated = any(t.get("seat") for t in order.get("tickets", []))
-    return layout(lang, tr(lang, "ticket.h"), body, scripts=("ticket.js",),
+    return layout(lang, tr(lang, h1_key), body, scripts=("ticket.js",),
                   ext_scripts=(QR_LIB_URL,) if status == "paid" else (), noindex=True, page="ticket",
-                  styles=(("seatmap.css",) if seated else ()) + extra_styles)
+                  styles=(("seatmap.css",) if seated else ()) + extra_styles, brand=brand)
 
 
 # --------------------------------------------------------------------------- dashboard + door code
@@ -530,7 +547,7 @@ def dashboard_page(lang: str) -> str:
   </form>
 </section>
 <div id="board" hidden>
-  <p class="right"><button class="btn small" type="button" id="logout">{L(lang, 'dash.logout')}</button></p>
+  <p class="right"><a class="btn small" href="/site">{L(lang, 'wl.dash_link')}</a> <a class="btn small" href="/prices">{L(lang, 'price.nav_prices')}</a> <a class="btn small" href="/members">{L(lang, 'price.nav_members')}</a> <button class="btn small" type="button" id="logout">{L(lang, 'dash.logout')}</button></p>
   <div class="grid3" id="totals"></div>
   <h2>{L(lang, 'dash.events')}</h2>
   <p id="none" class="muted" hidden>{L(lang, 'dash.none')} <a href="/start">{L(lang, 'dash.new')}</a></p>
@@ -538,7 +555,8 @@ def dashboard_page(lang: str) -> str:
 </div>
 <p class="error" id="board-err" role="alert"></p>
 """
-    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js"), noindex=True, page="dashboard")
+    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js", "consentdash.js", "pricesdash.js"),
+                  noindex=True, page="dashboard", styles=("prices.css",))
 
 
 def doorcode_page(lang: str, event_id: str) -> str:
@@ -569,8 +587,11 @@ def doorcode_page(lang: str, event_id: str) -> str:
 
 # --------------------------------------------------------------------------- email (never sent)
 
-def render_email(lang: str, order: dict, event: dict | None, base_url: str) -> tuple[str, str, str]:
-    """(subject, plain text, HTML with inline CSS). The QR itself is only a link plus the text code."""
+def render_email(lang: str, order: dict, event: dict | None, base_url: str,
+                 brand: dict | None = None) -> tuple[str, str, str]:
+    """(subject, plain text, HTML with inline CSS). The QR itself is only a link plus the text code. `brand` (ext_sites,
+    active Brand plan): the venue's logo or name in the header, its colours (checked hex values) and the small
+    "Tickets by KronVenue" line unless the venue hides it."""
     lang = lang if lang in ("ro", "en") else "ro"
     ev = event or {}
     title = str(ev.get("title") or "KronVenue")
@@ -585,32 +606,45 @@ def render_email(lang: str, order: dict, event: dict | None, base_url: str) -> t
                   if seats else "")
     # Header values may not hold any line separator (CR, LF, VT, FF, NEL, U+2028/9) or control character.
     subject_title = re.sub(r"[\x00-\x1f\x7f-\x9f  ]+", " ", title).strip() or "KronVenue"
-    subject = tr(lang, "email.subject", title=subject_title)
+    no_tickets = not codes     # a food & drinks pre-order (ext_bundles): the link opens its vouchers, there are no ticket codes
+    intro_key = "bundle.email_intro" if no_tickets else "email.intro"
+    link_key, open_key, foot_key = (("bundle.email_link", "bundle.email_open", "bundle.email_foot") if no_tickets
+                                    else ("email.link", "email.open", "email.foot"))
+    subject = tr(lang, "bundle.email_subject" if no_tickets else "email.subject", title=subject_title)
     text = "\n".join([
-        tr(lang, "email.hello"), "", f"{tr(lang, 'email.intro')} {title}.",
+        tr(lang, "email.hello"), "", f"{tr(lang, intro_key)} {title}.",
         f"{tr(lang, 'email.when')}: {when}" if when else "",
-        f"{tr(lang, 'email.qty')}: {qty}", *([seats_label] if seats else []), f"{tr(lang, 'email.total')}: {total}", "",
-        f"{tr(lang, 'email.link')}:", url, "", f"{tr(lang, 'email.codes')}:", *codes, "",
-        tr(lang, "email.foot"), ""])
+        *([] if no_tickets else [f"{tr(lang, 'email.qty')}: {qty}"]), *([seats_label] if seats else []),
+        f"{tr(lang, 'email.total')}: {total}", "",
+        f"{tr(lang, link_key)}:", url, "", *([] if no_tickets else [f"{tr(lang, 'email.codes')}:", *codes, ""]),
+        tr(lang, foot_key), ""])
     code_rows = "".join(
         f'<tr><td style="padding:6px 0;font-family:Consolas,Menlo,monospace;font-size:13px;word-break:break-all;color:#1e252b">{esc(c)}</td></tr>'
         for c in codes)
+    bc, logo = (brand or {}).get("colours") or {}, (brand or {}).get("logo")
+    mark = esc(brand["name"]) if brand else "KronVenue"
+    if logo:   # a wide logo carries the name itself
+        wide = logo["width"] / logo["height"] >= 1.6
+        mark = (f'<img src="{esc(logo["url"])}" alt="{mark if wide else ""}" height="40" '
+                f'style="display:inline-block;height:40px;width:auto;max-width:240px;border:0;vertical-align:middle">'
+                + ("" if wide else f' <span style="vertical-align:middle">{mark}</span>'))
+    by = (f'<p style="margin:12px 0 0;font-size:12px;color:#4a5760">{L(lang, "site.footer_by")}</p>'
+          if brand and not brand.get("hide_kronvenue") else "")
     htm = f"""<!doctype html>
 <html lang="{esc(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
 <body style="margin:0;padding:0;background:#f2f5f6;font-family:Arial,Helvetica,sans-serif;color:#1e252b">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f5f6"><tr><td align="center" style="padding:16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;overflow:hidden">
-<tr><td style="background:#1e252b;padding:16px 20px;color:#00f5ad;font-size:20px;font-weight:bold">KronVenue</td></tr>
+<tr><td style="background:{esc(bc.get('bg', '#1e252b'))};padding:16px 20px;color:{esc(bc.get('fg', '#00f5ad'))};font-size:20px;font-weight:bold">{mark}</td></tr>
 <tr><td style="padding:20px">
 <p style="margin:0 0 12px;font-size:16px">{L(lang, 'email.hello')}</p>
-<p style="margin:0 0 12px;font-size:16px">{L(lang, 'email.intro')} <strong>{esc(title)}</strong>.</p>
+<p style="margin:0 0 12px;font-size:16px">{L(lang, intro_key)} <strong>{esc(title)}</strong>.</p>
 <p style="margin:0 0 4px;font-size:15px">{L(lang, 'email.when')}: {esc(when)}</p>
-<p style="margin:0 0 4px;font-size:15px">{L(lang, 'email.qty')}: {esc(qty)}</p>
+{'' if no_tickets else f'<p style="margin:0 0 4px;font-size:15px">{L(lang, "email.qty")}: {esc(qty)}</p>'}
 {seats_html}<p style="margin:0 0 16px;font-size:15px">{L(lang, 'email.total')}: {esc(total)}</p>
-<p style="margin:0 0 20px"><a href="{esc(url)}" style="display:inline-block;background:#00f5ad;color:#1e252b;text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:6px">{L(lang, 'email.open')}</a></p>
-<p style="margin:0 0 6px;font-size:14px;color:#4a5760">{L(lang, 'email.codes')}</p>
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0">{code_rows}</table>
-<p style="margin:16px 0 0;font-size:13px;color:#4a5760">{L(lang, 'email.foot')}</p>
+<p style="margin:0 0 20px"><a href="{esc(url)}" style="display:inline-block;background:{esc(bc.get('accent', '#00f5ad'))};color:{esc(bc.get('on_accent', '#1e252b'))};text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:6px">{L(lang, open_key)}</a></p>
+{'' if no_tickets else f'<p style="margin:0 0 6px;font-size:14px;color:#4a5760">{L(lang, "email.codes")}</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{code_rows}</table>'}
+<p style="margin:16px 0 0;font-size:13px;color:#4a5760">{L(lang, foot_key)}</p>{by}
 </td></tr></table></td></tr></table></body></html>
 """
     return subject, text, htm

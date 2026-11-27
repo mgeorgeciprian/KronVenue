@@ -136,6 +136,9 @@ class Engine:
         # Set by kronvenue.ext_bundles (an object with the methods of bundles_core.BundleCore): bundles, merch variants
         # and vouchers. None = orders have no lines and every code path below behaves exactly as it always did.
         self.lines = None
+        # Set by kronvenue.ext_prices (an object with the methods of price_rules.PriceCore): price cards, ticket categories and
+        # member prices. None, or an event without a card = every code path below behaves exactly as it always did.
+        self.prices = None
         db.create_schema(self._conn())
 
     # ------------------------------------------------------------------ plumbing
@@ -207,6 +210,7 @@ class Engine:
             "SELECT t.*, e.key_version FROM tickets t JOIN events e ON e.id = t.event_id "
             "WHERE t.order_id = ? ORDER BY t.rowid", (order_id,)).fetchall()
         seats = {s["ticket_id"]: s for s in self._order_seats(conn, order_id) if s["ticket_id"]}
+        cats = self.prices.ticket_categories(conn, order_id) if self.prices is not None else {}
         out = []
         for r in rows:
             key = tokens.event_key(self._master, r["event_id"], r["key_version"])
@@ -215,6 +219,8 @@ class Engine:
                  "token": tokens.sign(key, uuid.UUID(r["id"]))}
             if r["id"] in seats:  # reserved seating only: the ticket is bound to one seat
                 t["seat"] = {k: v for k, v in seats[r["id"]].items() if k != "ticket_id"}
+            if r["id"] in cats:   # price cards only: the ticket's category and the price it was sold at
+                t["category"] = cats[r["id"]]
             out.append(t)
         return out
 
@@ -230,12 +236,19 @@ class Engine:
             lines = self.lines.lines_for(conn, d["id"])
             if lines:
                 d["lines"] = lines
+        if self.prices is not None:  # price cards only: each ticket's category and price as they were at checkout
+            items = self.prices.items_for(conn, d["id"])
+            if items:
+                d["ticket_prices"] = items
         return d
 
     def _on_paid(self, c, order_id: str, event_id: str, now_s: str) -> None:
-        """Vouchers of a paid order with bundle lines (once). Nothing happens for an ordinary order."""
+        """Vouchers of a paid order with bundle lines (once); price cards bind tickets to their prices and give member points.
+        Nothing happens for an ordinary order."""
         if self.lines is not None:
             self.lines.on_paid(c, order_id, event_id, now_s)
+        if self.prices is not None:
+            self.prices.on_paid(c, order_id, event_id, now_s)
 
     def _issue_tickets(self, conn, order_id: str, event_id: str, qty: int) -> None:
         claims = conn.execute("SELECT seat_id FROM seat_claims WHERE order_id = ? AND status IN ('held', 'sold') "
@@ -417,6 +430,16 @@ class Engine:
         self._check_access(ev, invite_token)
         return self._event_dict(ev)
 
+    def set_min_age(self, event_id, min_age) -> dict:
+        """The age limit of an event: None (no limit), 16 or 18 (kronvenue/age.py has the rules and the texts). It applies to
+        orders made after the change; the engine itself never checks ages (the HTTP layer asks for the buyer's tick)."""
+        if min_age is not None and (isinstance(min_age, bool) or min_age not in (16, 18)):
+            raise EngineError("bad_input", "min_age must be 16, 18 or null")
+        with self._tx() as c:
+            ev = self._event_row(c, event_id)
+            c.execute("UPDATE events SET min_age = ? WHERE id = ?", (min_age, ev["id"]))
+            return self._event_dict(self._event_row(c, ev["id"]))
+
     def set_door_code(self, event_id) -> str:
         code = f"{secrets.randbelow(10 ** 6):06d}"
         with self._tx() as c:
@@ -433,7 +456,7 @@ class Engine:
 
     # ------------------------------------------------------------------ checkout
     def reserve(self, event_id, email, qty, idempotency_key, invite_token=None, seats=None, door_sale=False,
-                buyer_name=None, buyer_phone=None, lines=None) -> dict:
+                buyer_name=None, buyer_phone=None, lines=None, categories=None, member_id=None) -> dict:
         """`seats` (list of seat ids) is for events with a seat layout: it is required there, refused elsewhere,
         and `qty` must equal its length. The seats are held with the order for the same HOLD_SECONDS.
         `lines` (bundles and merch add-ons, see kronvenue/bundles_core.py; needs ext_bundles) adds bundles and add-ons to
@@ -444,14 +467,26 @@ class Engine:
         order carries no buyer fee (and the dashboard's buyer-fee total stays true).
         `buyer_name` / `buyer_phone` (optional) are checked with kronvenue.validation and stored tidied (the phone as
         E.164). The engine does not insist on them (door sales have no buyer); the HTTP layer requires them. A replay of
-        an idempotency key must carry the same email, quantity, seats, name and phone. This is personal data."""
+        an idempotency key must carry the same email, quantity, seats, name and phone. This is personal data.
+        `categories` (price cards, see kronvenue/price_rules.py; needs ext_prices): one category key per ticket; with `seats`
+        the n-th category belongs to the n-th seat AS GIVEN. `member_id` (a member the HTTP layer identified, ext_members)
+        asks for the member price. Neither goes with `lines`. On an event that has a price card, the card prices every
+        ticket (no categories = its default category) and the prices are stored with the order; elsewhere nothing changes."""
         qty = _int(qty, "qty", 1 if lines is None else 0, MAX_QTY)
         if lines is not None:
             if seats is not None or door_sale:
                 raise EngineError("bad_input", "bundles cannot be combined with seats or a door sale")
             if self.lines is None:
                 raise EngineError("bad_input", "bundles are not available")
+            if categories is not None or member_id is not None:
+                raise EngineError("bad_input", "bundles cannot be combined with ticket categories")
             lines = self.lines.normalize(lines)
+        if (categories is not None or member_id is not None) and self.prices is None:
+            raise EngineError("bad_input", "ticket categories are not available")
+        if categories is not None:
+            categories = self.prices.normalize_categories(categories, qty)
+        if member_id is not None and (not isinstance(member_id, str) or not 1 <= len(member_id) <= 64):
+            raise EngineError("bad_input", "member_id is not valid")
         try:
             email = validation.email(email).lower()
         except validation.ValidationError as e:
@@ -465,6 +500,11 @@ class Engine:
         seat_ids = None if seats is None else self._clean_seat_ids(seats)
         if seat_ids is not None and len(seat_ids) != qty:
             raise EngineError("bad_input", "qty must equal the number of seats")
+        cat_of_seat = None
+        if categories is not None and seat_ids is not None:  # each seat keeps the category it was given with
+            cat_of_seat = dict(zip((s.strip().upper() for s in seats), categories))
+            categories = [cat_of_seat[s] for s in seat_ids]
+        price_sig = self.prices.signature(categories, member_id, seat_ids) if self.prices is not None else None
         ev0 = self._event_row(self._conn(), event_id)
         self._check_access(ev0, invite_token)
         event_id = ev0["id"]
@@ -479,7 +519,8 @@ class Engine:
                 if (existing["buyer_email"] != email or (lines is None and existing["qty"] != qty)
                         or old_sig != new_sig
                         or existing["buyer_name"] != buyer_name or existing["buyer_phone"] != buyer_phone
-                        or self._claimed_seat_ids(c, existing["id"]) != (seat_ids or [])):
+                        or self._claimed_seat_ids(c, existing["id"]) != (seat_ids or [])
+                        or (self.prices is not None and self.prices.sig_of(c, existing["id"]) != price_sig)):
                     raise EngineError("bad_input", "idempotency_key was already used with different details")
                 return self._order_dict(c, existing)
             now = self._now()
@@ -494,8 +535,15 @@ class Engine:
                 seat_rows = self._seats_for_order(c, event_id, seat_ids)  # None for general admission
                 seat_prices = [r["price_bani"] for r in seat_rows] if seat_rows is not None else None
             n = qty if plan is None else plan.tickets  # tickets in the order
-            if (plan.subtotal if plan is not None else sum(seat_prices) if seat_prices is not None
-                    else ev0["price_bani"]) == 0:
+            pplan = None
+            if self.prices is not None and plan is None:  # price card: one price per ticket (None: the event has no card)
+                cats = categories if cat_of_seat is None else [cat_of_seat[r["seat_id"]] for r in seat_rows]
+                pplan = self.prices.plan(c, ev0, n, cats, seat_rows, member_id, now)
+                if pplan is not None and seat_rows is not None:  # the seats are claimed at the price really charged
+                    seat_rows = [dict(r, price_bani=p) for r, p in zip(seat_rows, pplan.prices)]
+                    seat_prices = list(pplan.prices)
+            if (plan.subtotal if plan is not None else pplan.subtotal if pplan is not None
+                    else sum(seat_prices) if seat_prices is not None else ev0["price_bani"]) == 0:
                 # Free tickets are confirmed at once and never expire: cap what one buyer can take.
                 taken = c.execute("SELECT COALESCE(SUM(qty), 0) FROM orders WHERE event_id = ? AND buyer_email = ? "
                                   "AND status = 'paid'", (event_id, email)).fetchone()[0]
@@ -517,6 +565,8 @@ class Engine:
             # Seats have their own prices: the fee is computed on their true sum, not on qty x event price.
             if plan is not None:  # the buyer fee is computed on the whole amount charged (pricing.quote_subtotal)
                 quote = pricing.quote_subtotal(plan.subtotal)
+            elif pplan is not None:  # price card: the fee on the true sum of the tickets' prices
+                quote = pricing.quote_subtotal(pplan.subtotal)
             else:
                 quote = (pricing.quote_order(price, qty) if seat_prices is None
                          else pricing.quote_subtotal(sum(seat_prices)))
@@ -534,6 +584,8 @@ class Engine:
                        buyer_name, buyer_phone))
             if plan is not None:
                 self.lines.record(c, order_id, plan, self.lines.signature(qty, lines))
+            if pplan is not None:
+                self.prices.record(c, order_id, pplan, price_sig, now_s)
             if seat_rows is not None:
                 self._claim_seats(c, order_id, event_id, seat_rows, "sold" if free else "held", now_s)
             if free:
@@ -587,8 +639,12 @@ class Engine:
             seat_prices = [s["price_bani"] for s in self._order_seats(c, order["id"])]
             # bundles: commission on the TICKET PART only, one price per ticket (merch and consumption carry none)
             ticket_prices = self.lines.commission_prices(c, order["id"]) if self.lines is not None else None
+            # price cards: the real price of every ticket as sold (category, member price, seat surcharge)
+            card_prices = self.prices.commission_prices(c, order["id"]) if self.prices is not None else None
             if ev["tier"] == "free_trial":
                 commission = 0
+            elif card_prices is not None:
+                commission = pricing.commission_for_prices(sold_month, card_prices)
             elif ticket_prices is not None:
                 commission = pricing.commission_for_prices(sold_month, ticket_prices)
             elif seat_prices:  # reserved seating: each ticket pays commission on its own seat price
@@ -707,6 +763,8 @@ class Engine:
             manifest["seats"] = labels
             if kinds:  # only the non-standard seats, to keep the payload small: {ticket_id: "vip" | "wheelchair"}
                 manifest["seat_types"] = kinds
+        if self.prices is not None:  # price cards only: each ticket's category (and "check ID") for the offline scanner
+            self.prices.manifest(c, ev["id"], manifest)
         return manifest
 
     def _log_scan(self, c, ticket_id, event_id, device_id, scanned_s, result) -> None:
@@ -759,6 +817,8 @@ class Engine:
             prior = c.execute("SELECT result FROM scan_logs WHERE device_id = ? AND ticket_id = ? "
                               "AND scanned_at = ?", (device_id, tid_s, stamp)).fetchone()
             seat = self._seat_label(c, tid_s)  # reserved seating only: {"seat": "E7"} shows the door staff the place
+            if self.prices is not None:  # price cards only: {"category": {..., "id_check": true}} -> "Check ID: Student"
+                seat.update(self.prices.scan_info(c, tid_s))
             if prior is not None:  # same scan re-sent: report what it currently is, change nothing
                 return {"result": prior["result"], "ticket_id": tid_s, "first_scanned_at": ticket["used_at"], **seat}
             if ticket["void"]:
@@ -787,9 +847,11 @@ class Engine:
         # Process oldest first so earlier scans win without needing a later correction.
         for idx in sorted(range(len(parsed)), key=lambda i: parsed[i][2]):
             results[idx] = self.scan(event_id, parsed[idx][0], device_id, parsed[idx][1], max_future_skew)
-        # A seated ticket also reports its place (`seat`, `seat_info`); general admission results keep their two keys.
+        # A seated ticket also reports its place (`seat`, `seat_info`), a card-priced one its `category`; general admission
+        # results keep their two keys.
         return [{"token": parsed[i][0], "result": results[i]["result"],
-                 **{k: results[i][k] for k in ("seat", "seat_info") if k in results[i]}} for i in range(len(parsed))]
+                 **{k: results[i][k] for k in ("seat", "seat_info", "category") if k in results[i]}}
+                for i in range(len(parsed))]
 
     # ------------------------------------------------------------------ reporting
     def venue_dashboard(self, venue_id) -> dict:
@@ -836,7 +898,7 @@ class Engine:
         if ev["venue_id"] != str(venue_id):
             raise EngineError("not_found", "event not found")
         sql = ("SELECT buyer_name, buyer_email, buyer_phone, qty, status FROM orders "
-               "WHERE event_id = ? AND status <> 'expired'")
+               "WHERE event_id = ? AND status <> 'expired' AND qty > 0")   # a food & drinks pre-order has no ticket: no attendee
         params: list = [ev["id"]]
         if status is not None:
             sql += " AND status = ?"
@@ -1109,6 +1171,8 @@ class Engine:
                 status = "refunded"
                 if self.lines is not None:  # bundles: unused vouchers void, unredeemed merch back on the shelf
                     self.lines.on_void(c, order["id"])
+                if self.prices is not None:  # price cards: a member's points for this order are taken back
+                    self.prices.on_void(c, order["id"], _iso(self._now()))
             elif status not in ("expired", "refunded"):
                 raise EngineError("bad_input", "order cannot be voided")  # refund_due: money is owed, not stock
             c.execute("UPDATE seat_claims SET status = 'released' WHERE order_id = ? AND status IN ('held', 'sold')",

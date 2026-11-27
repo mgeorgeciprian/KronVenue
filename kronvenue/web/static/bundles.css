@@ -66,4 +66,53 @@ li.bundle select { width: 100%; }
   .panel .variant { grid-template-columns: minmax(0, 1fr) minmax(4.5rem, 6rem); }
   .panel .variant .variant-label { grid-column: 1 / -1; }
 }
+/* ------------------------------------------------------------------ "you save" and the display note on a card */
+li.bundle .bundle-save { margin: 0; color: var(--green); font-weight: 700; }
+li.bundle .bundle-save:empty { display: none; }
+li.bundle .bundle-note { margin: 0; font-style: normal; font-weight: 700; }
+
+/* ------------------------------------------------------------------ the bundle configurator (/settings, Bundles) */
+.configurator { display: grid; gap: var(--s4); }
+.configurator > h3 { margin: 0; }
+.configurator .steps { margin: 0; }
+.configurator .steps li { flex-direction: column; align-items: flex-start; padding: var(--s2) 0 0; border-top: 3px solid var(--line); font-size: var(--fs-sm); }
+.configurator .steps li + li::before { display: none; }
+.cfg-grid { display: grid; gap: var(--s6); grid-template-columns: minmax(0, 1fr); align-items: start; }
+@media (min-width: 880px) { .cfg-grid { grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); } .cfg-preview { position: sticky; top: 88px; } }
+.cfg-form { display: grid; gap: var(--s3); }
+.cfg-form h4, .cfg-preview h4 { margin: 0; font-size: var(--fs-lg); }
+.cfg-form .field { margin: 0; }
+.cfg-form h4:focus-visible { outline: 3px solid var(--focus); outline-offset: 4px; }
+.cfg-preview { display: grid; gap: var(--s3); padding: var(--s4); border: 2px dashed var(--line-strong); border-radius: var(--r-card); }
+.cfg-preview .list { margin: 0; }
+.type-options { display: grid; gap: var(--s3); border: 0; padding: 0; margin: 0; min-width: 0; }
+.type-options legend { padding: 0; margin-bottom: var(--s2); font-weight: 800; }
+.type-option { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s3); align-items: start; padding: var(--s3) var(--s4);
+  background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field); }
+.type-option.on { border-color: var(--mint-edge); background: var(--mint-wash); }
+.type-option input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--green); }
+.type-option label { display: grid; gap: var(--s1); cursor: pointer; margin: 0; }
+.type-option:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+.cfg-sizes { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--s3); }
+.cfg-sizes li.row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) auto; gap: var(--s2); align-items: end; max-width: none; }
+.cfg-cell { display: grid; gap: var(--s1); font-size: var(--fs-sm); color: var(--muted); font-weight: 700; margin: 0; }
+.cfg-cell input { min-width: 0; width: 100%; }
+.cfg-helper { display: grid; gap: var(--s3); padding-top: var(--s3); }
+dl.summary { margin: 0; display: grid; gap: var(--s2); }
+dl.summary > div { display: grid; grid-template-columns: minmax(6rem, 9rem) minmax(0, 1fr); gap: var(--s3); padding: var(--s2) 0; border-top: 1px dashed var(--line); max-width: none; }
+dl.summary dt { margin: 0; }
+dl.summary dd { margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .cfg-sizes li.row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .cfg-sizes li.row > .btn { grid-column: 1 / -1; }
+  dl.summary > div { grid-template-columns: minmax(0, 1fr); gap: var(--s1); }
+}
+/* ------------------------------------------------------------------ the age check (kronvenue/age.py) */
+.age-confirm { display: grid; gap: var(--s2); }
+.age-confirm[hidden] { display: none; }
+.age-confirm .field, .age-confirm p { margin: 0; }
+.age-confirm .msg:empty { display: none; }
+li.bundle .age-note { font-weight: 700; }
+.age-limit { margin-top: var(--s3); }
+.age-limit select { max-width: 16rem; }
 @media print { .tabs, .actions { display: none; } }

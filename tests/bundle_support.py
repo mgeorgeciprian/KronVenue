@@ -10,9 +10,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from qa_support import BUYER as API_BUYER  # noqa: E402
-from qa_support import ApiCase  # noqa: E402
+from qa_support import ApiCase, EngineCase  # noqa: E402
 
 from kronvenue import bundles_core, db  # noqa: E402
+from kronvenue.engine import EngineError  # noqa: E402
+
+ENGINE_BUYER = {"buyer_name": "Ion Popescu", "buyer_phone": "0722 123 456"}
 
 
 def uid():
@@ -52,27 +55,42 @@ class Catalogue:
         return {"id": iid, "variants": variants}
 
     def bundle(self, venue_id, name="Pachet", name_en="Pack", ticket_qty=1, price=14000, ticket_value=None, items=(),
-               perks=(), event_id=None, max_per_order=10, stock=None, sale_from=None, sale_until=None, active=1):
-        """`items`: [(item dict, qty, 'choose' | variant label)]; `perks`: [(label_ro, label_en, qty, station_kind)].
+               perks=(), event_id=None, max_per_order=10, stock=None, sale_from=None, sale_until=None, active=1,
+               kind="custom", sizes=(), note=("", "")):
+        """`items`: [(item dict, qty, 'choose' | variant label[, per_person])]; `perks`: [(label_ro, label_en, qty,
+        station_kind[, per_person])]; `sizes` (kind 'family'): [(people, price_bani[, ticket_value_bani])].
+        A family pack stores ticket_qty 0 and its lowest size price; a food pack stores ticket_qty 0.
         -> {'id', 'items': [bundle_item ids]}"""
         bid = uid()
+        if kind == "family":
+            ticket_qty, price = 0, min(s[1] for s in sizes)
+        elif kind == "food":
+            ticket_qty = 0
         c = self.conn()
         ids = []
         try:
-            c.execute("INSERT INTO bundles (id, venue_id, event_id, name_ro, name_en, ticket_qty, price_bani, "
-                      "ticket_value_bani, max_per_order, stock, sale_from, sale_until, active, created_at, updated_at) "
-                      "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                      (bid, venue_id, event_id, name, name_en, ticket_qty, price, ticket_value, max_per_order, stock,
-                       sale_from, sale_until, active, "2030-01-01T00:00:00.000000Z", "2030-01-01T00:00:00.000000Z"))
-            for pos, (item, qty, how) in enumerate(items):
+            c.execute("INSERT INTO bundles (id, venue_id, event_id, name_ro, name_en, kind, note_ro, note_en, ticket_qty, "
+                      "price_bani, ticket_value_bani, max_per_order, stock, sale_from, sale_until, active, created_at, "
+                      "updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      (bid, venue_id, event_id, name, name_en, kind, note[0], note[1], ticket_qty, price, ticket_value,
+                       max_per_order, stock, sale_from, sale_until, active, "2030-01-01T00:00:00.000000Z",
+                       "2030-01-01T00:00:00.000000Z"))
+            for pos, row in enumerate(items):
+                item, qty, how, per_person = (*row, 0)[:4]
                 biid = uid()
                 ids.append(biid)
                 fixed = None if how == "choose" else item["variants"][how]
-                c.execute("INSERT INTO bundle_items (id, bundle_id, item_id, qty, buyer_chooses, variant_id, position) "
-                          "VALUES (?,?,?,?,?,?,?)", (biid, bid, item["id"], qty, 1 if how == "choose" else 0, fixed, pos))
-            for pos, (ro, en, qty, kind) in enumerate(perks):
-                c.execute("INSERT INTO bundle_perks (id, bundle_id, label_ro, label_en, qty, station_kind, position) "
-                          "VALUES (?,?,?,?,?,?,?)", (uid(), bid, ro, en, qty, kind, pos))
+                c.execute("INSERT INTO bundle_items (id, bundle_id, item_id, qty, buyer_chooses, variant_id, position, "
+                          "per_person) VALUES (?,?,?,?,?,?,?,?)",
+                          (biid, bid, item["id"], qty, 1 if how == "choose" else 0, fixed, pos, 1 if per_person else 0))
+            for pos, row in enumerate(perks):
+                ro, en, qty, station, per_person = (*row, 0)[:5]
+                c.execute("INSERT INTO bundle_perks (id, bundle_id, label_ro, label_en, qty, station_kind, position, "
+                          "per_person) VALUES (?,?,?,?,?,?,?,?)", (uid(), bid, ro, en, qty, station, pos, 1 if per_person else 0))
+            for row in sizes:
+                people, size_price, part = (*row, None)[:3]
+                c.execute("INSERT INTO bundle_sizes (id, bundle_id, size, price_bani, ticket_value_bani) VALUES (?,?,?,?,?)",
+                          (uid(), bid, people, size_price, part))
         finally:
             c.close()
         return {"id": bid, "items": ids}
@@ -106,10 +124,14 @@ class Catalogue:
             c.close()
 
 
-def bundle_line(bundle, qty=1, choices=None):
-    """A `lines` entry for Engine.reserve. `choices` maps the position of the bundle item (0, 1, ...) to a variant id."""
+def bundle_line(bundle, qty=1, choices=None, size=None):
+    """A `lines` entry for Engine.reserve. `choices` maps the position of the bundle item (0, 1, ...) to a variant id.
+    `size` is the number of people of a family pack."""
     ch = {bundle["items"][pos]: vid for pos, vid in (choices or {}).items()}
-    return {"kind": "bundle", "bundle_id": bundle["id"], "qty": qty, "choices": ch}
+    line = {"kind": "bundle", "bundle_id": bundle["id"], "qty": qty, "choices": ch}
+    if size is not None:
+        line["size"] = size
+    return line
 
 
 def addon_line(item, label, qty=1):
@@ -173,3 +195,37 @@ class BundleApiBase(ApiCase):
 
     def script_srcs(self, text):
         return re.findall(r'<script src="([^"]+)"', text)
+
+
+class BundleEngineCase(EngineCase):
+    def setUp(self):
+        super().setUp()
+        self.cat = Catalogue(self.eng)
+        self.vid = self.venue()
+        self.n_orders = 0
+
+    def std_event(self, vid=None, **kw):
+        """An event on the standard tier (the first two events of a venue are the free trial)."""
+        vid = vid or self.vid
+        for _ in range(2):
+            self.event(vid)
+        return self.event(vid, **kw)
+
+    def buy(self, ev, lines, qty=0, email=None, key=None, pay=False, **kw):
+        self.n_orders += 1
+        o = self.eng.reserve(ev["id"], email or f"buyer{self.n_orders}@example.ro", qty,
+                             key or f"idem-key-{self.n_orders:04d}", lines=lines, **{**ENGINE_BUYER, **kw})
+        if pay and o["status"] == "pending":
+            self.eng.confirm_paid(f"psp-{o['id']}", o["id"], f"ref-{o['id']}")
+            o = self.eng.get_order(o["id"])
+        return o
+
+    def code_of(self, fn):
+        with self.assertRaises(EngineError) as cm:
+            fn()
+        return cm.exception.code
+
+    def error_of(self, fn):
+        with self.assertRaises(EngineError) as cm:
+            fn()
+        return cm.exception

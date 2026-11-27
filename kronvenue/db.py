@@ -11,6 +11,7 @@ Reserved seating adds the tables seat_layouts, event_seats and seat_claims (see 
 """
 from __future__ import annotations
 
+import re
 import sqlite3
 
 SCHEMA = """
@@ -53,6 +54,7 @@ CREATE TABLE IF NOT EXISTS events (
   key_version    INTEGER NOT NULL DEFAULT 1,
   published_at   TEXT,
   require_phone  INTEGER NOT NULL DEFAULT 1 CHECK (require_phone IN (0, 1)),
+  min_age        INTEGER CHECK (min_age IS NULL OR min_age IN (16, 18)),   -- age limit of the event (kronvenue/age.py); NULL = none
   CHECK (sold >= 0 AND sold <= capacity),
   CHECK (visibility = 'public' OR invite_hash IS NOT NULL)
 );
@@ -64,7 +66,7 @@ CREATE TABLE IF NOT EXISTS orders (
   id              TEXT PRIMARY KEY,
   event_id        TEXT NOT NULL REFERENCES events(id),
   buyer_email     TEXT NOT NULL,
-  qty             INTEGER NOT NULL CHECK (qty BETWEEN 1 AND 10),
+  qty             INTEGER NOT NULL CHECK (qty BETWEEN 0 AND 10),   -- tickets; 0 only for a food & drinks pre-order (bundles)
   subtotal_bani   INTEGER NOT NULL,
   buyer_fee_bani  INTEGER NOT NULL,
   commission_bani INTEGER NOT NULL DEFAULT 0,
@@ -182,9 +184,15 @@ ADDED_COLUMNS = (
     ("events", "require_phone", "INTEGER NOT NULL DEFAULT 1 CHECK (require_phone IN (0, 1))"),
 )
 
+# Added by the age check (kronvenue/age.py): the venue's age limit of an event. Kept apart from ADDED_COLUMNS because that tuple is
+# the exact mirror of migrations/004_buyer.sql (tests/test_buyer.py); this one is mirrored in migrations/007_age_check.sql.
+ADDED_COLUMNS_007 = (
+    ("events", "min_age", "INTEGER CHECK (min_age IS NULL OR min_age IN (16, 18))"),
+)
+
 
 def upgrade(conn: sqlite3.Connection) -> None:
-    for table, column, decl in ADDED_COLUMNS:
+    for table, column, decl in (*ADDED_COLUMNS, *ADDED_COLUMNS_007):
         if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
             continue
         try:
@@ -194,6 +202,58 @@ def upgrade(conn: sqlite3.Connection) -> None:
                 raise
 
 
+_OLD_QTY_CHECK = re.compile(r"CHECK\s*\(\s*qty\s+BETWEEN\s+1\s+AND\s+10\s*\)", re.I)
+
+
+def allow_orders_without_tickets(conn: sqlite3.Connection) -> bool:
+    """A database made before food & drinks pre-orders has `CHECK (qty BETWEEN 1 AND 10)` on orders. SQLite cannot change a
+    CHECK in place, so the table is rebuilt the documented way (https://www.sqlite.org/lang_altertable.html, 'making other
+    kinds of table schema changes'): foreign keys off, ONE transaction, a new table made from the old table's own CREATE
+    statement with only that check relaxed to 0..10 (so every column, default, UNIQUE and foreign key stays exactly as it
+    was), all rows copied, the old table dropped, the new one renamed, every index and trigger of the table recreated, a
+    foreign-key check, commit. Any failure rolls everything back and leaves the old table untouched. Returns True when a
+    rebuild was done, False when the table was already current (running it again, or in another process, changes nothing).
+    Mirrored for PostgreSQL in migrations/006_food_orders.sql."""
+    def old_sql():
+        row = conn.execute("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'orders'").fetchone()
+        return row[0] if row is not None and row[0] and _OLD_QTY_CHECK.search(row[0]) else None
+
+    if old_sql() is None:
+        return False
+    conn.execute("PRAGMA foreign_keys = OFF")        # no effect inside a transaction, so it comes first
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            sql = old_sql()                           # read again under the write lock: another process may have done it
+            if sql is None:
+                conn.execute("ROLLBACK")
+                return False
+            broken_before = len(conn.execute("PRAGMA foreign_key_check").fetchall())
+            extras = [r[0] for r in conn.execute(
+                "SELECT sql FROM sqlite_master WHERE tbl_name = 'orders' AND type IN ('index', 'trigger') "
+                "AND sql IS NOT NULL").fetchall()]
+            new_sql = _OLD_QTY_CHECK.sub("CHECK (qty BETWEEN 0 AND 10)", sql, count=1)
+            new_sql = re.sub(r'^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?"?orders"?', "CREATE TABLE orders_rebuild", new_sql,
+                             count=1, flags=re.I)
+            conn.execute(new_sql)
+            conn.execute("INSERT INTO orders_rebuild SELECT * FROM orders")
+            conn.execute("DROP TABLE orders")
+            conn.execute("ALTER TABLE orders_rebuild RENAME TO orders")
+            for stmt in extras:
+                conn.execute(stmt)
+            broken = len(conn.execute("PRAGMA foreign_key_check").fetchall())
+            if broken > broken_before:      # the rebuild itself must not break a reference (older damage is not ours to judge)
+                raise sqlite3.IntegrityError(f"foreign key check failed after rebuilding orders: {broken} rows")
+            conn.execute("COMMIT")
+            return True
+        except BaseException:
+            conn.execute("ROLLBACK")
+            raise
+    finally:
+        conn.execute("PRAGMA foreign_keys = ON")
+
+
 def create_schema(conn: sqlite3.Connection) -> None:
     conn.executescript(SCHEMA)
     upgrade(conn)
+    allow_orders_without_tickets(conn)

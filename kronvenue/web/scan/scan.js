@@ -21,6 +21,8 @@ const I18N = {
     cam_denied: 'Camera nu este disponibilă. Folosește codul manual.', cam_starting: 'Se pornește camera…',
     session_expired: 'Sesiune expirată. Autentifică-te din nou.', lang_btn: 'EN',
     seat_at: 'Rând {row} · Loc {n}', seat_raw: 'Loc {id}', seat_vip: 'VIP', seat_wheelchair: 'Loc pentru scaun cu rotile',
+    age_check: 'Verifică vârsta: {n}+', // the same words as kronvenue/age.py (tests/test_age.py keeps them equal)
+    id_check: 'Verifică legitimația: {category}', // the same words as kronvenue/price_rules.py (tests/test_prices.py keeps them equal)
   },
   en: {
     skip: 'Skip to content', logout: 'Log out', login_title: 'Staff login', event_id: 'Event ID',
@@ -35,6 +37,8 @@ const I18N = {
     cam_denied: 'Camera unavailable. Use the manual code.', cam_starting: 'Starting camera…',
     session_expired: 'Session expired. Please log in again.', lang_btn: 'RO',
     seat_at: 'Row {row} · Seat {n}', seat_raw: 'Seat {id}', seat_vip: 'VIP', seat_wheelchair: 'Wheelchair space',
+    age_check: 'Check age: {n}+',
+    id_check: 'Check ID: {category}',
   },
 };
 let lang = 'ro';
@@ -55,7 +59,10 @@ function applyLang() {
 
 // ---------- state ----------
 // seats / seatTypes: reserved seating only, ticket id -> "E7" and ticket id -> "vip" | "wheelchair" (from the manifest, kept for offline use)
-const state = { session: null, eventId: null, eventName: '', total: 0, admitted: 0, conflicts: 0, pending: 0, keyObj: null, seats: {}, seatTypes: {} };
+// minAge: the event's age limit (16 or 18, else 0), from the login / the downloaded list, kept for offline use: "Check age: 18+" on every admission
+// cats: price cards only, ticket id -> {ro, en, id} (the category and whether the door checks an ID), from the manifest's compact
+// `categories` + `ticket_categories` (kept for offline use) and from every online answer
+const state = { session: null, eventId: null, eventName: '', total: 0, admitted: 0, conflicts: 0, pending: 0, keyObj: null, seats: {}, seatTypes: {}, minAge: 0, cats: {} };
 let db = null;
 let deviceId = null;
 
@@ -176,13 +183,46 @@ function showSeat(seat) {
   kind.hidden = !mark;
   box.hidden = false;
 }
+const ageOf = (v) => (v === 16 || v === 18 ? v : 0);
+// "Check age: 18+" under the word on an admission (accepted, or a ticket that was already scanned), when the event has an age limit
+function showAge(age) {
+  const box = $('result-age');
+  if (!box) return; // an older cached index.html without the banner
+  box.hidden = !age;
+  box.textContent = age ? t('age_check', { n: age }) : '';
+  if (age) { const el = $('result'); el.setAttribute('aria-describedby', 'result-age ' + (el.getAttribute('aria-describedby') || 'result-sub')); }
+}
+// The ticket category (price cards): {ro, en, id} or null. A category whose discount needs proof gets the large boxed
+// "Check ID: Student" banner (the age banner's style); any other category is a plain line ("Adult").
+function catFrom(c) {
+  if (!c || typeof c !== 'object') return null;
+  const ro = String(c.label_ro || c.ro || '').slice(0, 60), en = String(c.label_en || c.en || ro).slice(0, 60);
+  return ro ? { ro, en, id: !!(c.id_check === true || c.id === true || c.id === 1) } : null;
+}
+function showCategory(cat) {
+  const line = $('result-cat'), banner = $('result-idcheck');
+  if (!line || !banner) return; // an older cached index.html without them
+  const label = cat ? (lang === 'en' ? cat.en : cat.ro) : '';
+  line.hidden = !cat || cat.id;
+  line.textContent = cat && !cat.id ? label : '';
+  banner.hidden = !cat || !cat.id;
+  banner.textContent = cat && cat.id ? t('id_check', { category: label }) : '';
+  if (cat) { const el = $('result'); el.setAttribute('aria-describedby', (cat.id ? 'result-idcheck ' : 'result-cat ') + (el.getAttribute('aria-describedby') || 'result-sub')); }
+}
+let nextCat = null; // the category of the ticket the next showResult() is about (set just before the call, used once)
 function showResult(result, firstScannedAt, offline, seat) {
+  const cat = nextCat;
+  nextCat = null;
   const known = ['accepted', 'duplicate', 'forged', 'wrong_event', 'void'];
   const r = known.includes(result) ? result : 'forged';
   const cls = r === 'accepted' ? 'accepted' : r === 'duplicate' ? 'duplicate' : 'rejected';
   const el = $('result');
   el.className = 'result ' + cls;
+  const age = r === 'accepted' || r === 'duplicate' ? state.minAge : 0;
+  const admitted = r === 'accepted' || r === 'duplicate' ? cat || null : null;
   showSeat(r === 'forged' || r === 'wrong_event' ? null : seat);
+  showAge(age); // after the seat: it adds itself to the dialog's description
+  showCategory(admitted);
   $('result-icon').textContent = r === 'accepted' ? '✓' : r === 'duplicate' ? '!' : '✕';
   $('result-title').textContent = t(r);
   let sub = '';
@@ -194,7 +234,7 @@ function showResult(result, firstScannedAt, offline, seat) {
   el.focus();
   feedback(r);
   clearTimeout(overlayTimer);
-  overlayTimer = setTimeout(hideResult, r === 'accepted' ? 1800 : 3500);
+  overlayTimer = setTimeout(hideResult, r === 'accepted' && !age && !(admitted && admitted.id) ? 1800 : 3500);   // longer with a banner: someone has to read it
 }
 function hideResult() {
   clearTimeout(overlayTimer);
@@ -234,6 +274,9 @@ async function handleToken(raw) {
             state.seats[tid] = d.seat;
             if (seat.type !== 'standard') state.seatTypes[tid] = seat.type;
           }
+          const cat = catFrom(d.category);
+          if (cat && d.ticket_id) state.cats[String(d.ticket_id).toLowerCase()] = cat; // and its category
+          nextCat = cat;
           showResult(d.result, d.first_scanned_at, false, seat);
           return;
         }
@@ -251,11 +294,13 @@ async function offlineScan(token, scannedAt) {
   const id = await verifyToken(state.keyObj, token);
   if (!id) { showResult('forged', null, true); return; } // cannot tell forged from wrong_event offline
   const seat = seatFrom(null, state.seats[id], state.seatTypes[id]); // from the downloaded list: works with no connection
+  const cat = catFrom(state.cats[id]);
   const prev = await usedGet(id);
-  if (prev) { showResult('duplicate', prev.at, true, seat); return; }
+  if (prev) { nextCat = cat; showResult('duplicate', prev.at, true, seat); return; }
   await usedPut(id, { at: scannedAt });
   await queueAdd({ token, scanned_at: scannedAt });
   await refreshCounter();
+  nextCat = cat;
   showResult('accepted', null, true, seat);
   scheduleSync(0);
 }
@@ -350,6 +395,17 @@ async function loadManifest() {
   const plain = (o) => (o && typeof o === 'object' && !Array.isArray(o) ? o : {});
   state.seats = plain(res.data.seats); // reserved seating: ticket id -> "E7" (general admission: absent, so no seat line)
   state.seatTypes = plain(res.data.seat_types); // ticket id -> "vip" | "wheelchair" (standard seats are not listed)
+  state.minAge = ageOf(res.data.event && res.data.event.min_age); // the age limit of the event (a change shows after the next download)
+  await metaSet('min_age', state.minAge);
+  // price cards: categories [[key, label_ro, label_en, id_check 0/1], ...] and ticket id -> index (absent: no categories)
+  const defs = Array.isArray(res.data.categories) ? res.data.categories : [];
+  const cats = {};
+  for (const [tid, i] of Object.entries(plain(res.data.ticket_categories))) {
+    const d = defs[i];
+    if (Array.isArray(d)) cats[String(tid).toLowerCase()] = { ro: String(d[1] || ''), en: String(d[2] || d[1] || ''), id: d[3] === 1 };
+  }
+  state.cats = cats;
+  await metaSet('cats', state.cats);
   await metaSet('event_key_b64', res.data.event_key_b64);
   await metaSet('total', state.total);
   await metaSet('seats', state.seats);
@@ -367,6 +423,8 @@ async function enterScanner() {
   state.total = (await metaGet('total')) || 0;
   state.seats = (await metaGet('seats')) || {}; // the last downloaded list, used when the download below fails or we are offline
   state.seatTypes = (await metaGet('seat_types')) || {};
+  state.cats = (await metaGet('cats')) || {}; // ticket categories of the last downloaded list (offline use)
+  state.minAge = state.minAge || ageOf(await metaGet('min_age')); // the login's answer, else the last downloaded limit (offline use)
   state.keyObj = null;
   let ok = false;
   if (navigator.onLine) { try { ok = await loadManifest(); } catch (e) { ok = false; } }
@@ -403,6 +461,7 @@ async function onLogin(ev) {
     state.eventId = eventId;
     const ev2 = res.data.event || {};
     state.eventName = String(ev2.title || ev2.name || '');
+    state.minAge = ageOf(ev2.min_age);
     saveSession();
     await enterScanner();
   } catch (e) {

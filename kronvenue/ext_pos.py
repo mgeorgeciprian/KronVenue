@@ -44,7 +44,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from . import api, db, i18n, pages
+from . import age, api, db, i18n, pages
 from .api import ID_RE, IDEM_RE, ApiError, RateLimiter, Response, html_response, json_response
 from .engine import MAX_QTY as ENGINE_ORDER_MAX  # the engine sells at most this many tickets per order
 from .engine import EngineError
@@ -310,6 +310,8 @@ def ensure_schema(conn: sqlite3.Connection) -> None:
 
 # --------------------------------------------------------------------------- small helpers
 
+_CATEGORY_RE = re.compile(r"^[a-z][a-z0-9_-]{0,23}$")   # a ticket category key of a price card (kronvenue/price_rules.py)
+
 _CTRL_RE = re.compile(r"[\x00-\x1f\x7f-\x9f  ]+")
 
 
@@ -545,8 +547,11 @@ class Pos:
                 except EngineError:
                     continue
                 for t in order.get("tickets", []):  # only a paid order lists tickets: a refunded one lists none
-                    tickets.append({"ticket_id": t["id"], "event_id": ln["event_id"], "title": ln["title"],
-                                    "token": t["token"], "void": t["void"]})
+                    tk = {"ticket_id": t["id"], "event_id": ln["event_id"], "title": ln["title"],
+                          "token": t["token"], "void": t["void"]}
+                    if t.get("category"):           # price cards: the ticket's category (and "check ID")
+                        tk["category"] = t["category"]
+                    tickets.append(tk)
         return {"number": sale["number"], "sale_id": sale["id"], "status": sale["status"], "method": sale["method"],
                 "issued_at": sale["paid_at"] or sale["created_at"], "refunded_at": sale["refunded_at"],
                 "venue": {"name": venue.get("name"), "address": venue.get("address"), "city": venue.get("city"),
@@ -779,12 +784,17 @@ class Pos:
         now = self.now()
         _, end = _day_bounds(now, days)
         city = self.engine.get_venue(venue_id).get("city")
+        prices = getattr(self.app, "_prices_ext", None)     # price cards: the ticket categories the till offers (ext_prices)
         out = []
         for ev in self.engine.list_public_events(city):
             if ev["venue_id"] == venue_id and _iso(now) < ev["starts_at"] < _iso(end):
-                out.append({"id": ev["id"], "title": ev["title"], "starts_at": ev["starts_at"],
-                            "price_bani": ev["price_bani"], "capacity": ev["capacity"],
-                            "remaining": ev["remaining"]})
+                row = {"id": ev["id"], "title": ev["title"], "starts_at": ev["starts_at"],
+                       "price_bani": ev["price_bani"], "capacity": ev["capacity"],
+                       "remaining": ev["remaining"]}
+                cats = prices.pos_categories(ev["id"]) if prices is not None else []
+                if cats:     # an event without a card looks exactly as before
+                    row["categories"] = cats
+                out.append(row)
         return out
 
     def api_catalog(self, req):
@@ -797,7 +807,8 @@ class Pos:
                  for r in rows]
         # The merch catalogue of the bundles extension (sizes, formats) is sold here too, from the SAME stock row as online.
         items += [{"id": r["vid"], "name": _variant_name(r), "category": _pos_category(r["category"]),
-                   "price_bani": r["price_bani"], "vat_rate_bps": r["vat_rate_bps"], "stock": r["stock"]}
+                   "price_bani": r["price_bani"], "vat_rate_bps": r["vat_rate_bps"], "stock": r["stock"],
+                   "age_check": age.voucher_age(r["age_restricted"])}      # 18 for "contains alcohol": the till shows "Check age"
                   for r in self._merch_variants(self.conn(), vid)]
         return json_response({
             "venue": {"id": vid, "name": venue.get("name")}, "device": {"id": s["device_id"], "name": s["device_name"]},
@@ -822,6 +833,11 @@ class Pos:
                 if (not isinstance(ident, str) or not ID_RE.match(ident) or isinstance(qty, bool)
                         or not isinstance(qty, int) or not 1 <= qty <= cap):
                     raise ApiError(400, "bad_input", "pos.err_bad_cart")
+                cat = ln.get("category") if target is tickets else None   # price cards: a ticket category (ext_prices)
+                if cat is not None:
+                    if not isinstance(cat, str) or not _CATEGORY_RE.match(cat):
+                        raise ApiError(400, "bad_input", "pos.err_bad_cart")
+                    ident = f"{ident}|{cat}"
                 target[ident] = target.get(ident, 0) + qty
                 if target[ident] > cap:
                     raise ApiError(400, "bad_input", "pos.err_bad_cart")
@@ -833,7 +849,10 @@ class Pos:
         """Events of THIS venue that can be sold at the door. Another venue's event looks exactly like a missing one."""
         now_s = self.now_s()
         out = {}
-        for eid in tickets:
+        for key in tickets:
+            eid = key.split("|", 1)[0]       # 'event id|category' on an event with a price card
+            if eid in out:
+                continue
             try:
                 ev = self.engine.get_event(eid)
             except EngineError as e:
@@ -849,6 +868,19 @@ class Pos:
                 raise ApiError(410, "expired", "pos.err_event_started", title=ev["title"])
             out[eid] = ev
         return out
+
+    def _category_line(self, key: str, qty: int, events: dict) -> dict:
+        """A ticket line of ONE category (price cards, kronvenue/ext_prices.py): its labels and the card's price now. The engine
+        prices it again inside the sale's transaction and the line's total becomes the engine's own (see _reserve_tickets)."""
+        eid, cat = key.split("|", 1)
+        prices = getattr(self.app, "_prices_ext", None)
+        found = next((c for c in (prices.pos_categories(eid) if prices is not None else []) if c["key"] == cat), None)
+        if found is None:
+            raise ApiError(400, "bad_input", "price.err_category", category=cat)
+        return {"type": "ticket", "category": "ticket", "event_id": eid, "title": events[eid]["title"], "qty": qty,
+                "ticket_category": cat, "category_ro": found["label_ro"], "category_en": found["label_en"],
+                "id_check": found["id_check"], "unit_price_bani": found["price_bani"],
+                "total_bani": found["price_bani"] * qty, "orders": []}
 
     def _begin_sale(self, sale_id, venue_id, device_id, idem, sig, method, items, ticket_lines, ticket_total):
         """Phase 1, one transaction: take item stock (conditional UPDATEs, never below zero) and record the pending sale."""
@@ -898,7 +930,7 @@ class Pos:
     def _merch_variants(self, c, venue_id: str, only: str | None = None) -> list:
         """Active variants of the venue's merch catalogue (kronvenue/bundles_core.py), or one of them by id. Empty when the
         bundles extension has not created its tables."""
-        sql = ("SELECT v.id AS vid, v.label, v.stock, i.name_ro, i.category, i.price_bani, i.vat_rate_bps "
+        sql = ("SELECT v.id AS vid, v.label, v.stock, i.name_ro, i.category, i.price_bani, i.vat_rate_bps, i.age_restricted "
                "FROM merch_variants v JOIN merch_items i ON i.id = v.item_id "
                "WHERE v.venue_id = ? AND v.active = 1 AND i.active = 1")
         params: list = [venue_id]
@@ -931,8 +963,9 @@ class Pos:
                 chunk = min(ENGINE_ORDER_MAX, left)
                 suffix = "" if n == 0 else f"-{n + 1}"
                 try:
+                    extra = {"categories": [ln["ticket_category"]] * chunk} if ln.get("ticket_category") else {}
                     order = self.engine.reserve(ln["event_id"], f"pos-{sale_id}-{n}@{BUYER_DOMAIN}", chunk,
-                                                f"pos-{sale_id}-{n}", door_sale=True)
+                                                f"pos-{sale_id}-{n}", door_sale=True, **extra)
                 except EngineError as e:
                     title = events[ln["event_id"]]["title"]
                     if e.code == "sold_out":
@@ -1045,7 +1078,9 @@ class Pos:
         sale_id = str(uuid.uuid4())
         ticket_lines = [{"type": "ticket", "category": "ticket", "event_id": eid, "title": events[eid]["title"],
                          "qty": qty, "unit_price_bani": events[eid]["price_bani"],
-                         "total_bani": events[eid]["price_bani"] * qty, "orders": []} for eid, qty in tickets.items()]
+                         "total_bani": events[eid]["price_bani"] * qty, "orders": []} for eid, qty in tickets.items()
+                        if "|" not in eid]
+        ticket_lines += [self._category_line(key, qty, events) for key, qty in tickets.items() if "|" in key]
         ticket_total = sum(ln["total_bani"] for ln in ticket_lines)
         try:
             lines, _ = self._begin_sale(sale_id, vid, did, idem, sig, method, items, ticket_lines, ticket_total)

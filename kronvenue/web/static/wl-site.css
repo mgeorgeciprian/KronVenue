@@ -1,0 +1,149 @@
+/* Site settings page /site (kronvenue/ext_sites.py settings_markup, wl-site.js): identity, look (palettes, colour
+   pickers, contrast checks, live preview), logo, domain, plan. On top of app.css; tokens only, no colour is written here.
+   The preview panes and swatches get the colours under test from wl-site.js through the CSSOM (element.style.setProperty),
+   which the CSP allows; there are no style attributes in the markup. */
+
+#wl > .right { margin-bottom: var(--s3); }
+.wl-plan-now { margin-bottom: var(--s4); }
+.wl-plan-now:empty { display: none; }
+
+.wl-toc { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s6); }
+.wl-toc a {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 var(--s4); border: 1.5px solid var(--line-strong);
+  border-radius: var(--r-pill); font-weight: 700; font-size: var(--fs-sm); text-decoration: none; color: var(--fg);
+}
+.wl-toc a:hover { border-color: var(--fg); }
+
+.wl-sec { margin-bottom: var(--s6); scroll-margin-top: 88px; }
+.wl-sec > h2 { margin-top: 0; }
+.wl-sec > .hint { margin-bottom: var(--s4); }
+.wl-sec h3 { margin-top: var(--s6); }
+
+/* fields that app.css does not style */
+textarea {
+  display: block; width: 100%; min-height: 8rem; padding: var(--s3) var(--s4); font: inherit; font-size: var(--fs-md); line-height: 1.5;
+  color: var(--fg); background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field); resize: vertical;
+}
+textarea:hover:not(:focus) { border-color: var(--fg); }
+textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
+.field:has(.msg.bad) textarea, textarea[aria-invalid="true"] { border-color: var(--bad); border-width: 2px; background: var(--bad-wash); }
+.wl-fs { border: 0; margin: var(--s4) 0 0; padding: 0; min-width: 0; }
+.wl-fs > legend { padding: 0; margin-bottom: var(--s2); font-weight: 800; font-size: var(--fs-md); }
+
+/* palettes: native radios inside large labels, a two-colour stub as the swatch */
+.wl-pal-grid { display: grid; gap: var(--s2); grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr)); }
+.wl-pal {
+  position: relative; display: grid; grid-template-columns: 20px minmax(0, 1fr); align-items: center; gap: var(--s2) var(--s2);
+  min-height: 48px; margin: 0; padding: var(--s2) var(--s3); font-weight: 600; font-size: var(--fs-sm); line-height: 1.25;
+  border: 1.5px solid var(--line-strong); border-radius: var(--r-btn); background: var(--card); cursor: pointer;
+}
+.wl-pal input { width: 20px; height: 20px; margin: 0; accent-color: var(--fg); }
+.wl-pal .wl-sw { grid-column: 1 / -1; grid-row: 1; }
+.wl-pal input { grid-row: 2; }
+.wl-pal > span:last-child { grid-row: 2; overflow-wrap: anywhere; }
+.wl-pal:hover { border-color: var(--fg); }
+.wl-pal:has(input:checked) { border: 2px solid var(--fg); padding: calc(var(--s2) - .5px) calc(var(--s3) - .5px); font-weight: 800; }
+.wl-pal:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+.wl-sw {
+  display: block; height: 28px; border-radius: var(--r-chip); border: 1px solid var(--line);
+  background: linear-gradient(90deg, var(--sw-bg, var(--card-2)) 0 64%, var(--sw-ac, var(--card-2)) 64%);
+}
+.wl-sw-custom { background: repeating-linear-gradient(135deg, var(--card-2) 0 6px, var(--line) 6px 8px); }
+
+.wl-pickers { display: grid; gap: var(--s2) var(--s4); grid-template-columns: minmax(0, 1fr); margin-top: var(--s5); }
+@media (min-width: 640px) { .wl-pickers { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.wl-pick { display: flex; gap: var(--s2); align-items: stretch; }
+.wl-pick input[type=text] { font-family: var(--mono); text-transform: lowercase; min-width: 0; }
+input[type=color] {
+  flex: none; width: 56px; min-height: 52px; padding: 4px; background: var(--card); border: 1.5px solid var(--line-strong);
+  border-radius: var(--r-field); cursor: pointer;
+}
+input[type=color]:hover { border-color: var(--fg); }
+input[type=color]:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; }
+input[type=color]:disabled { opacity: .55; cursor: not-allowed; }
+
+/* contrast checks: every line has a glyph and words, never colour alone */
+.wl-check-list { list-style: none; margin: var(--s3) 0 0; padding: 0; display: grid; gap: var(--s2); }
+.wl-check-list li {
+  display: grid; grid-template-columns: 1.4rem minmax(0, 1fr); gap: 0 var(--s2); max-width: none;
+  padding: var(--s2) var(--s3); border: 1px solid var(--line); border-radius: var(--r-field); background: var(--card-2);
+}
+.wl-check-list li::before {
+  content: "\2713"; display: inline-grid; place-items: center; width: 1.3rem; height: 1.3rem; margin-top: 2px; border-radius: 50%;
+  font-size: .75rem; font-weight: 800; background: var(--green); color: var(--card);
+}
+.wl-check-list li.bad::before { content: "!"; background: var(--bad); }
+.wl-check-list li > * { grid-column: 2; margin: 0; }
+.wl-check-list .wl-ratio { font-variant-numeric: tabular-nums; font-weight: 700; }
+.wl-check-list .badge { margin-left: var(--s2); }
+.wl-check-list .wl-note { color: var(--muted); font-size: var(--fs-sm); }
+.wl-chip { display: inline-block; width: .9em; height: .9em; margin-right: .35em; vertical-align: -.08em; border-radius: 3px; border: 1px solid var(--line-strong); background: var(--chip, transparent); }
+
+/* live preview: each pane carries a full token set (light or dark page + the venue colours), set by wl-site.js */
+.wl-panes { display: grid; gap: var(--s4); grid-template-columns: minmax(0, 1fr); margin-top: var(--s3); }
+@media (min-width: 760px) { .wl-panes { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.wl-pane-label { margin: 0 0 var(--s1); font-size: var(--fs-xs); font-weight: 800; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.wl-pane { overflow: hidden; background: var(--bg); color: var(--fg); border: 1px solid var(--line-strong); border-radius: var(--r-card); }
+.wl-pv-head {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--s3); min-height: 52px; padding: var(--s2) var(--s4);
+  background: var(--ink-bg); color: var(--ink-fg); border-bottom: 1px solid var(--ink-edge);
+}
+.wl-pv-brand { display: inline-flex; align-items: center; gap: var(--s2); min-width: 0; font-weight: 800; font-size: var(--fs-md); letter-spacing: -.02em; }
+.wl-pv-brand img { display: block; height: 32px; width: auto; max-width: 150px; object-fit: contain; }
+.wl-pv-name { overflow-wrap: anywhere; }
+.wl-pv-lang {
+  flex: none; padding: 2px var(--s3); border: 1.5px solid var(--ink-line-strong); border-radius: var(--r-pill);
+  font-size: var(--fs-xs); font-weight: 800; letter-spacing: .08em;
+}
+.wl-pv-main { display: grid; gap: var(--s3); padding: var(--s4); }
+.wl-pv-main .list { margin: 0; }
+.wl-pv-main .ev { min-height: 96px; }
+.wl-pv-main .ev:hover { transform: none; }
+.wl-pv-text { margin: 0; font-size: var(--fs-sm); }
+.wl-pv-link { color: var(--link); text-decoration: underline; text-underline-offset: .2em; font-weight: 600; }
+.wl-pv-buy { width: 100%; pointer-events: none; }
+.wl-pv-foot { padding: var(--s2) var(--s4); background: var(--ink-bg); color: var(--ink-muted); font-size: var(--fs-xs); border-top: 1px solid var(--ink-edge); }
+.wl-pv-foot.is-off .wl-pv-by { display: none; }
+
+/* the locked state: a dashed box with a small padlock and words (not colour alone) */
+.wl-lock {
+  display: flex; align-items: flex-start; gap: var(--s3); margin: 0 0 var(--s4); padding: var(--s3) var(--s4); max-width: none;
+  background: var(--card-2); border: 1.5px dashed var(--line-strong); border-radius: var(--r-field); font-size: var(--fs-sm);
+}
+.wl-lock-mark { position: relative; flex: none; width: 14px; height: 11px; margin-top: 8px; border-radius: 2px; background: var(--fg); }
+.wl-lock-mark::before {
+  content: ""; position: absolute; left: 2px; bottom: 8px; width: 6px; height: 7px; border: 2px solid var(--fg); border-bottom: 0;
+  border-radius: 5px 5px 0 0;
+}
+.wl-need-site { font-size: var(--fs-sm); }
+
+/* logo previews: on the light page, on the dark page, on the venue's header colour */
+.wl-tiles { display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr); margin: var(--s3) 0; }
+@media (min-width: 640px) { .wl-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.wl-tile {
+  display: grid; gap: var(--s2); justify-items: start; margin: 0; padding: var(--s4);
+  background: var(--tile, var(--card)); color: var(--tile-fg, var(--fg)); border: 1px solid var(--line-strong); border-radius: var(--r-card);
+}
+.wl-tile img { display: block; height: 56px; width: auto; max-width: 100%; object-fit: contain; }
+.wl-tile figcaption { font-size: var(--fs-xs); font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
+
+/* DNS records: stacked, so long TXT values wrap instead of scrolling */
+.wl-recs { list-style: none; margin: var(--s3) 0; padding: 0; display: grid; gap: var(--s3); }
+.wl-recs > li { max-width: none; padding: var(--s3) var(--s4); background: var(--card-2); border: 1px solid var(--line); border-radius: var(--r-field); }
+.wl-recs dl { margin: 0; display: grid; gap: var(--s2); }
+.wl-recs dl > div { display: grid; gap: 2px; max-width: none; }
+.wl-recs dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); }
+.wl-recs code { font-size: var(--fs-sm); word-break: break-all; }
+.wl-recs .hint { margin-top: var(--s2); }
+
+/* plan */
+.wl-plans { display: grid; gap: var(--s4); grid-template-columns: minmax(0, 1fr); margin-bottom: var(--s4); }
+@media (min-width: 640px) { .wl-plans { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.wl-plan { padding: var(--card-pad); border: 1.5px solid var(--line-strong); border-radius: var(--r-card); background: var(--card); }
+.wl-plan.is-current { border: 2px solid var(--fg); }
+.wl-plan h3 { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0 0 var(--s2); font-size: var(--fs-lg); }
+.wl-price { margin: 0; font-size: var(--fs-xl); font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.wl-plan .plain { margin-top: var(--s3); }
+.wl-vid { word-break: break-all; }
+
+@media (prefers-reduced-motion: reduce) { .wl-pal, .wl-toc a { transition: none; } }

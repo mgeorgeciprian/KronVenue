@@ -108,6 +108,14 @@
   function ticketMax(ev) { return Math.min(MAX_TICKETS, ev.remaining); }
   function itemMax(it) { return it.stock === null ? MAX_ITEMS : Math.min(MAX_ITEMS, it.stock); }
 
+  /* Ticket categories (price cards): a ticket key is the event id, or 'event id|category' when the event has categories. */
+  function catLabel(c) { return c['label_' + KV.lang] || c.label_ro; }
+  function eventCats(e) { return e.categories && e.categories.length ? e.categories : null; }
+  function inCartFor(e) {          /* tickets of this event already in the cart, over all its categories */
+    return Object.keys(state.cart.ticket).reduce(function (n, k) { return n + (k.split('|')[0] === e.id ? state.cart.ticket[k] : 0); }, 0);
+  }
+  function keyMax(e, key) { return Math.max(0, ticketMax(e) - inCartFor(e) + (state.cart.ticket[key] || 0)); }
+
   /* Fresh stock numbers may be lower than what is in the cart: keep the cart inside them. */
   function trimCart() {
     var c = state.catalog;
@@ -115,7 +123,9 @@
     c.events.forEach(function (e) { ev[e.id] = e; });
     c.items.forEach(function (i) { it[i.id] = i; });
     Object.keys(state.cart.ticket).forEach(function (id) {
-      var q = ev[id] ? Math.min(state.cart.ticket[id], ticketMax(ev[id])) : 0;
+      var e = ev[id.split('|')[0]], cat = id.split('|')[1];
+      var known = e && (cat ? (eventCats(e) || []).some(function (x) { return x.key === cat; }) : !eventCats(e));
+      var q = known ? Math.min(state.cart.ticket[id], keyMax(e, id)) : 0;
       if (q > 0) state.cart.ticket[id] = q; else delete state.cart.ticket[id];
     });
     Object.keys(state.cart.item).forEach(function (id) {
@@ -128,12 +138,21 @@
     var out = [], c = state.catalog;
     if (!c) return out;
     c.events.forEach(function (e) {
+      var cats = eventCats(e);
+      if (cats) {
+        cats.forEach(function (cat) {
+          var key = e.id + '|' + cat.key, n = state.cart.ticket[key];
+          if (n) out.push({ kind: 'ticket', id: key, name: e.title + ' · ' + catLabel(cat), unit: cat.price_bani, qty: n,
+                            max: keyMax(e, key), idcheck: cat.id_check ? catLabel(cat) : '' });
+        });
+        return;
+      }
       var q = state.cart.ticket[e.id];
       if (q) out.push({ kind: 'ticket', id: e.id, name: e.title, unit: e.price_bani, qty: q, max: ticketMax(e) });
     });
     c.items.forEach(function (i) {
       var q = state.cart.item[i.id];
-      if (q) out.push({ kind: 'item', id: i.id, name: i.name, unit: i.price_bani, qty: q, max: itemMax(i) });
+      if (q) out.push({ kind: 'item', id: i.id, name: i.name, unit: i.price_bani, qty: q, max: itemMax(i), age: i.age_check || 0 });
     });
     return out;
   }
@@ -183,6 +202,18 @@
     if (state.tab === 'ticket') {
       if (!c.events.length) { grid.appendChild(h('p', { 'class': 'muted' }, t('pos.none_tickets'))); return; }
       c.events.forEach(function (e) {
+        var when = e.remaining <= 0 ? t('pos.sold_out') : t('pos.when_at', { time: timeOf(e.starts_at) }) + ' - ' + t('pos.left_n', { n: e.remaining });
+        if (eventCats(e)) {            /* price card: one tile per ticket category (Adult, Student, ...) */
+          eventCats(e).forEach(function (cat) {
+            var key = e.id + '|' + cat.key, n = state.cart.ticket[key] || 0;
+            grid.appendChild(tile({
+              name: e.title + ' · ' + catLabel(cat), price: cat.price_bani, count: n, disabled: keyMax(e, key) - n <= 0,
+              sub: (cat.id_check ? t('price.id_badge') + ' - ' : '') + when,
+              onTap: function () { change('ticket', key, 1, keyMax(e, key)); }
+            }));
+          });
+          return;
+        }
         var inCart = state.cart.ticket[e.id] || 0;
         var left = ticketMax(e) - inCart;
         grid.appendChild(tile({
@@ -226,6 +257,18 @@
       ]));
     });
     $('cart-total').textContent = KV.money(cartTotal());
+    var age = $('cart-age');   /* an item marked "contains alcohol (18+)" is in the cart: the till shows the same banner as a station */
+    if (age) {
+      var need = lines.reduce(function (n, l) { return Math.max(n, l.age || 0); }, 0);
+      age.hidden = !need;
+      age.textContent = need ? t('age.banner', { n: need }) : '';
+    }
+    var idc = $('cart-idcheck');  /* a discounted category that needs proof (student, pupil, pensioner): "Check ID: Student" */
+    if (idc) {
+      var who = lines.map(function (l) { return l.idcheck || ''; }).filter(function (x, i, a) { return x && a.indexOf(x) === i; });
+      idc.hidden = !who.length;
+      idc.textContent = who.length ? t('price.id_check', { category: who.join(', ') }) : '';
+    }
     $('btn-charge').disabled = lines.length === 0;
     $('btn-clear').disabled = lines.length === 0;
   }
@@ -265,7 +308,10 @@
     if (!state.saleKey) state.saleKey = KV.randomId();
     var body = { idempotency_key: state.saleKey, method: method, tickets: [], items: [] };
     lines.forEach(function (l) {
-      if (l.kind === 'ticket') body.tickets.push({ event_id: l.id, qty: l.qty });
+      if (l.kind === 'ticket') {
+        var parts = l.id.split('|');
+        body.tickets.push(parts[1] ? { event_id: parts[0], qty: l.qty, category: parts[1] } : { event_id: l.id, qty: l.qty });
+      }
       else body.items.push({ item_id: l.id, qty: l.qty });
     });
     api('/api/pos/sales', { method: 'POST', body: body }).then(function (r) {
@@ -335,7 +381,7 @@
     meta.appendChild(metaRow(t('pos.receipt_method'), t('pos.method_' + rc.method)));
     $('receipt-refunded').hidden = rc.status !== 'refunded';
     rc.lines.forEach(function (l) {
-      var name = l.type === 'ticket' ? l.title : l.name;
+      var name = l.type === 'ticket' ? l.title + (l.ticket_category ? ' · ' + (l['category_' + KV.lang] || l.category_ro) : '') : l.name;
       lines.appendChild(h('li', {}, [
         h('span', {}, name + ' × ' + l.qty),
         h('span', { 'class': 'sum' }, KV.money(l.total_bani))
@@ -354,7 +400,8 @@
     rc.tickets.forEach(function (tk, idx) {
       var n = idx + 1;
       var qr = h('div', { 'class': 'qr', role: 'img', 'aria-label': t('pos.receipt_qr', { n: n }) });
-      var kids = [h('h3', {}, t('pos.receipt_ticket', { n: n }) + ' - ' + tk.title)];
+      var kids = [h('h3', {}, t('pos.receipt_ticket', { n: n }) + ' - ' + tk.title +
+        (tk.category ? ' · ' + (tk.category['label_' + KV.lang] || tk.category.label_ro) : ''))];
       if (drawQr(qr, tk.token)) kids.push(qr);
       else kids.push(h('p', {}, t('pos.receipt_noqr')));
       if (tk.void) kids.push(h('p', { 'class': 'refunded-badge' }, t('pos.receipt_void')));

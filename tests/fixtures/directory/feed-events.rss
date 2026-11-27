@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SYNTHETIC test fixture: RSS 2.0 with the RSS event module (ev:). Events are invented. -->
+<rss version="2.0" xmlns:ev="http://purl.org/rss/1.0/modules/event/">
+<channel>
+  <title>Agenda exemplu</title>
+  <link>https://agenda-exemplu.ro/</link>
+  <item>
+    <title>Coppélia – balet</title>
+    <link>https://agenda-exemplu.ro/e/coppelia</link>
+    <guid>agenda-exemplu-1001</guid>
+    <description>Text de articol care nu se copiază.</description>
+    <ev:startdate>2026-11-28T18:30:00+02:00</ev:startdate>
+    <ev:location>Opera Brașov, Str. Bisericii Române 51, Brașov</ev:location>
+    <ev:type>balet</ev:type>
+  </item>
+  <item>
+    <title>Un articol fără dată de eveniment</title>
+    <link>https://agenda-exemplu.ro/articol</link>
+    <pubDate>Wed, 25 Nov 2026 10:00:00 +0200</pubDate>
+  </item>
+  <item>
+    <title>Concert în București</title>
+    <link>https://agenda-exemplu.ro/e/bucuresti</link>
+    <ev:startdate>2026-11-28T20:00:00+02:00</ev:startdate>
+    <ev:location>Club 99, București</ev:location>
+  </item>
+</channel>
+</rss>

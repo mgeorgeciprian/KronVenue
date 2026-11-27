@@ -1,0 +1,41 @@
+/* Brașov events directory, venue pages, guide articles and the editor page (kronvenue/directory/web.py).
+   Sits on top of app.css and uses only its tokens: no colour is written here. */
+
+.dir-when { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s3); padding: 0; list-style: none; }
+.dir-when a[aria-current="page"] { background: var(--mint); color: var(--on-mint); border-color: var(--mint-edge); }
+.dir-filter { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--s3); align-items: end; }
+.dir-filter .field { margin: 0; min-width: 0; }
+.dir-filter select, .dir-admin select {
+  display: block; width: 100%; min-height: 52px; padding: var(--s3) var(--s4); font: inherit; font-size: var(--fs-md);
+  color: var(--fg); background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field);
+}
+.dir-filter select:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
+.dir-count { margin: var(--s4) 0 var(--s2); }
+
+/* an event from another site: a plain card, never the ticket stub (it is not a KronVenue ticket) */
+.xev { display: grid; gap: var(--s2); min-width: 0; }
+.xev h3 { margin: 0; font-size: var(--fs-lg); line-height: 1.25; overflow-wrap: anywhere; }
+.xev h3 a { color: var(--fg); }
+.xev p { margin: 0; max-width: none; overflow-wrap: anywhere; }
+.xev .xev-meta { font-weight: 700; font-variant-numeric: tabular-nums; }
+.xev .xev-src { font-size: var(--fs-sm); color: var(--muted); }
+.xev .btn { justify-self: start; }
+.dir-sec { margin-top: var(--s8); }
+.dir-sec > h2 { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; }
+
+/* guide articles */
+.guide-meta { color: var(--muted); font-size: var(--fs-sm); }
+.guide-day { margin-top: var(--s6); }
+.guide-items { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--s3); }
+.guide-items > li { max-width: none; }
+
+/* editor page */
+.dir-admin .card h3 { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s3); align-items: center; overflow-wrap: anywhere; }
+.dir-admin .actions { align-items: end; }
+.dir-admin form.inline { display: inline-flex; flex-wrap: wrap; gap: var(--s2); align-items: end; margin: 0; }
+.dir-admin table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+.dir-admin th, .dir-admin td { text-align: left; padding: var(--s2); border-bottom: 1px solid var(--line); vertical-align: top; overflow-wrap: anywhere; }
+.dir-admin .table-wrap { overflow-x: auto; }
+
+/* the bot page: the User-Agent and the robots.txt lines wrap on a phone */
+.dir-pre { white-space: pre-wrap; overflow-wrap: anywhere; }

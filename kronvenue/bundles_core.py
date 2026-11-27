@@ -29,9 +29,16 @@ import sqlite3
 import uuid
 from dataclasses import dataclass, field
 
-from . import db, tokens
+from . import db, pricing, tokens
 from .engine import MAX_QTY, EngineError
 
+# What a bundle is. The configurator in /settings creates the first four; 'custom' is a bundle made by hand (the older form).
+#   food         food & drinks pre-order, NO ticket: vouchers for the bar. Items are concession items only.
+#   ticket_food  tickets + food & drinks and/or perks (a free drink)
+#   ticket_merch tickets + merch (T-shirt, vinyl, stationery), the buyer may choose size or format
+#   family       a pack of VARIABLE size: the venue sets which sizes are offered and a price for each (bundle_sizes)
+KINDS = ("custom", "food", "ticket_food", "ticket_merch", "family")
+FOOD_CATEGORY = "concession"
 CATEGORIES = ("merch", "stationery", "media", "concession", "other")
 PERK_STATIONS = ("bar", "merch", "other")
 STATION_KINDS = ("bar", "merch", "door-merch")
@@ -56,6 +63,7 @@ CREATE TABLE IF NOT EXISTS merch_items (
   option_name_en TEXT NOT NULL DEFAULT '',
   addon          INTEGER NOT NULL DEFAULT 0 CHECK (addon IN (0,1)),
   active         INTEGER NOT NULL DEFAULT 1 CHECK (active IN (0,1)),
+  age_restricted INTEGER NOT NULL DEFAULT 0 CHECK (age_restricted IN (0,1)),   -- "contains alcohol (18+)", ticked by the venue
   created_at     TEXT NOT NULL,
   updated_at     TEXT NOT NULL
 );
@@ -81,6 +89,9 @@ CREATE TABLE IF NOT EXISTS bundles (
   name_en           TEXT NOT NULL,
   desc_ro           TEXT NOT NULL DEFAULT '',
   desc_en           TEXT NOT NULL DEFAULT '',
+  kind              TEXT NOT NULL DEFAULT 'custom' CHECK (kind IN ('custom','food','ticket_food','ticket_merch','family')),
+  note_ro           TEXT NOT NULL DEFAULT '',
+  note_en           TEXT NOT NULL DEFAULT '',
   ticket_qty        INTEGER NOT NULL CHECK (ticket_qty BETWEEN 0 AND 10),
   price_bani        INTEGER NOT NULL CHECK (price_bani >= 0),
   ticket_value_bani INTEGER CHECK (ticket_value_bani IS NULL OR ticket_value_bani >= 0),
@@ -101,9 +112,20 @@ CREATE TABLE IF NOT EXISTS bundle_items (
   qty           INTEGER NOT NULL CHECK (qty BETWEEN 1 AND 10),
   buyer_chooses INTEGER NOT NULL DEFAULT 0 CHECK (buyer_chooses IN (0,1)),
   variant_id    TEXT REFERENCES merch_variants(id),
-  position      INTEGER NOT NULL DEFAULT 0
+  position      INTEGER NOT NULL DEFAULT 0,
+  per_person    INTEGER NOT NULL DEFAULT 0 CHECK (per_person IN (0,1))
 );
 CREATE INDEX IF NOT EXISTS bundle_items_bundle ON bundle_items (bundle_id, position);
+
+-- A family or group pack of VARIABLE size: one row per size on offer, with its own price and (optionally) its own ticket part.
+CREATE TABLE IF NOT EXISTS bundle_sizes (
+  id                TEXT PRIMARY KEY,
+  bundle_id         TEXT NOT NULL REFERENCES bundles(id),
+  size              INTEGER NOT NULL CHECK (size BETWEEN 1 AND 10),
+  price_bani        INTEGER NOT NULL CHECK (price_bani >= 0),
+  ticket_value_bani INTEGER CHECK (ticket_value_bani IS NULL OR ticket_value_bani >= 0),
+  UNIQUE (bundle_id, size)
+);
 
 CREATE TABLE IF NOT EXISTS bundle_perks (
   id           TEXT PRIMARY KEY,
@@ -112,7 +134,9 @@ CREATE TABLE IF NOT EXISTS bundle_perks (
   label_en     TEXT NOT NULL,
   qty          INTEGER NOT NULL CHECK (qty BETWEEN 1 AND 10),
   station_kind TEXT NOT NULL CHECK (station_kind IN ('bar','merch','other')),
-  position     INTEGER NOT NULL DEFAULT 0
+  position     INTEGER NOT NULL DEFAULT 0,
+  per_person   INTEGER NOT NULL DEFAULT 0 CHECK (per_person IN (0,1)),
+  age_restricted INTEGER NOT NULL DEFAULT 0 CHECK (age_restricted IN (0,1))
 );
 CREATE INDEX IF NOT EXISTS bundle_perks_bundle ON bundle_perks (bundle_id, position);
 
@@ -137,7 +161,8 @@ CREATE TABLE IF NOT EXISTS order_lines (
   name_en           TEXT NOT NULL,
   variant_label     TEXT NOT NULL DEFAULT '',
   perks_json        TEXT NOT NULL DEFAULT '[]',
-  stock_taken       INTEGER NOT NULL DEFAULT 0 CHECK (stock_taken IN (0,1))
+  stock_taken       INTEGER NOT NULL DEFAULT 0 CHECK (stock_taken IN (0,1)),
+  size              INTEGER                                        -- people in a family pack (NULL for everything else)
 );
 CREATE INDEX IF NOT EXISTS order_lines_order ON order_lines (order_id, seq);
 
@@ -154,7 +179,8 @@ CREATE TABLE IF NOT EXISTS order_line_items (
   option_ro       TEXT NOT NULL DEFAULT '',
   option_en       TEXT NOT NULL DEFAULT '',
   variant_label   TEXT NOT NULL DEFAULT '',
-  category        TEXT NOT NULL
+  category        TEXT NOT NULL,
+  age_restricted  INTEGER NOT NULL DEFAULT 0 CHECK (age_restricted IN (0,1))   -- the item's flag when it was bought
 );
 CREATE INDEX IF NOT EXISTS order_line_items_order ON order_line_items (order_id);
 CREATE INDEX IF NOT EXISTS order_line_items_variant ON order_line_items (variant_id);
@@ -174,16 +200,56 @@ CREATE TABLE IF NOT EXISTS vouchers (
   status        TEXT NOT NULL DEFAULT 'unused' CHECK (status IN ('unused','redeemed','void')),
   redeemed_at   TEXT,
   station_id    TEXT,
-  created_at    TEXT NOT NULL
+  created_at    TEXT NOT NULL,
+  age_restricted INTEGER NOT NULL DEFAULT 0 CHECK (age_restricted IN (0,1))    -- staff must check age (kronvenue/age.py)
 );
 CREATE INDEX IF NOT EXISTS vouchers_order ON vouchers (order_id);
 CREATE INDEX IF NOT EXISTS vouchers_event ON vouchers (event_id, status);
+
+-- What the buyer ticked at checkout ("I confirm that I am 18 or older"), kept with the order: which age, why it was asked, the
+-- version of the wording and the exact sentence in the buyer's language, and when. Written right after the order is made (a
+-- replay of the same checkout writes it once). An order that needed no confirmation has no row.
+CREATE TABLE IF NOT EXISTS age_confirmations (
+  order_id        TEXT PRIMARY KEY REFERENCES orders(id),
+  age             INTEGER NOT NULL CHECK (age IN (16, 18)),
+  reason          TEXT NOT NULL CHECK (reason IN ('item', 'event', 'both')),
+  wording_version TEXT NOT NULL,
+  wording         TEXT NOT NULL,
+  lang            TEXT NOT NULL,
+  confirmed_at    TEXT NOT NULL
+);
 """
 
 
+# Columns added after the first release of these tables (bundle types, family packs, per-person items). A database made
+# before them gets them here ("add column if missing"). Mirrored for PostgreSQL in migrations/006_food_orders.sql.
+ADDED_COLUMNS = (
+    ("bundles", "kind", "TEXT NOT NULL DEFAULT 'custom' CHECK (kind IN ('custom','food','ticket_food','ticket_merch','family'))"),
+    ("bundles", "note_ro", "TEXT NOT NULL DEFAULT ''"),
+    ("bundles", "note_en", "TEXT NOT NULL DEFAULT ''"),
+    ("bundle_items", "per_person", "INTEGER NOT NULL DEFAULT 0 CHECK (per_person IN (0,1))"),
+    ("bundle_perks", "per_person", "INTEGER NOT NULL DEFAULT 0 CHECK (per_person IN (0,1))"),
+    ("order_lines", "size", "INTEGER"),
+    # the age check (kronvenue/age.py); mirrored in migrations/007_age_check.sql
+    ("merch_items", "age_restricted", "INTEGER NOT NULL DEFAULT 0 CHECK (age_restricted IN (0,1))"),
+    ("bundle_perks", "age_restricted", "INTEGER NOT NULL DEFAULT 0 CHECK (age_restricted IN (0,1))"),
+    ("order_line_items", "age_restricted", "INTEGER NOT NULL DEFAULT 0 CHECK (age_restricted IN (0,1))"),
+    ("vouchers", "age_restricted", "INTEGER NOT NULL DEFAULT 0 CHECK (age_restricted IN (0,1))"),
+)
+
+
 def ensure_schema(conn: sqlite3.Connection) -> None:
-    """Create the tables if they do not exist (idempotent). Never call it inside a transaction: executescript commits."""
+    """Create the tables if they do not exist and add the columns an older copy lacks (idempotent). Never call it inside a
+    transaction: executescript commits."""
     conn.executescript(SCHEMA)
+    for table, column, decl in ADDED_COLUMNS:
+        if column in {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {decl}")
+        except sqlite3.OperationalError as e:   # another process added it between the check and the ALTER
+            if "duplicate column" not in str(e).lower():
+                raise
 
 
 def attach(engine) -> "BundleCore":
@@ -225,7 +291,8 @@ def _bad(message: str, key: str, **params) -> BundleError:
 
 def normalize_lines(lines) -> list[dict]:
     """Check the SHAPE of the `lines` of a checkout and return them in a canonical form.
-    bundle: {"kind": "bundle", "bundle_id", "qty": 1-10, "choices": {bundle_item_id: variant_id}}
+    bundle: {"kind": "bundle", "bundle_id", "qty": 1-10, "choices": {bundle_item_id: variant_id}, "size": 1-10}
+            (`size` only for a family pack: how many people; it must be one of the sizes the venue offers)
     addon:  {"kind": "addon", "item_id", "variant_id", "qty": 1-10}"""
     if not isinstance(lines, list) or len(lines) > MAX_LINES:
         raise _bad(f"lines must be a list (max {MAX_LINES})", "bundle.err_lines", n=MAX_LINES)
@@ -238,14 +305,20 @@ def normalize_lines(lines) -> list[dict]:
             raise _bad(f"a line quantity must be between 1 and {MAX_QTY}", "bundle.err_line_qty", n=MAX_QTY)
         kind = ln.get("kind")
         if kind == "bundle":
-            bid, choices = ln.get("bundle_id"), ln.get("choices", {})
-            if set(ln) - {"kind", "bundle_id", "qty", "choices"} or not isinstance(bid, str) or not ID_RE.match(bid):
+            bid, choices, size = ln.get("bundle_id"), ln.get("choices", {}), ln.get("size")
+            if set(ln) - {"kind", "bundle_id", "qty", "choices", "size"} or not isinstance(bid, str) or not ID_RE.match(bid):
                 raise _bad("a bundle line is not valid", "bundle.err_line")
             if not isinstance(choices, dict) or len(choices) > 20 or not all(
                     isinstance(k, str) and ID_RE.match(k) and isinstance(v, str) and ID_RE.match(v)
                     for k, v in choices.items()):
                 raise _bad("the choices of a bundle line are not valid", "bundle.err_line")
-            out.append({"kind": "bundle", "bundle_id": bid, "qty": qty, "choices": dict(sorted(choices.items()))})
+            if "size" in ln and (isinstance(size, bool) or not isinstance(size, int)
+                                 or not pricing.FAMILY_MIN_SIZE <= size <= pricing.FAMILY_MAX_SIZE):
+                raise _bad("the size of a pack must be a whole number of people", "bundle.err_line")
+            norm = {"kind": "bundle", "bundle_id": bid, "qty": qty, "choices": dict(sorted(choices.items()))}
+            if size is not None:
+                norm["size"] = size
+            out.append(norm)
         elif kind == "addon":
             iid, vid = ln.get("item_id"), ln.get("variant_id")
             if set(ln) - {"kind", "item_id", "variant_id", "qty"} or not all(
@@ -285,6 +358,7 @@ class Plan:
     tickets: int = 0
     subtotal: int = 0
     lines: list = field(default_factory=list)
+    age_restricted: bool = False   # some item or perk of the order is marked "contains alcohol (18+)"
 
 
 class BundleCore:
@@ -313,7 +387,8 @@ class BundleCore:
         return {"item_id": row["item_id"] if "item_id" in row.keys() else row["id"], "variant_id": row["vid"],
                 "qty": qty, "unit_price_bani": row["price_bani"], "name_ro": row["name_ro"], "name_en": row["name_en"],
                 "option_ro": row["option_name_ro"], "option_en": row["option_name_en"],
-                "variant_label": variant_label, "category": row["category"]}
+                "variant_label": variant_label, "category": row["category"],
+                "age_restricted": int(row["age_restricted"]) if "age_restricted" in row.keys() else 0}
 
     # ------------------------------------------------------------------ planning (inside the engine's transaction)
     def plan(self, c, ev, plain_qty: int, lines, now_s: str, take: bool = True) -> Plan:
@@ -362,6 +437,22 @@ class BundleCore:
             qty = ln["qty"]
             if ln["kind"] == "bundle":
                 b = bundles[ln["bundle_id"]]
+                names = {"name_ro": b["name_ro"], "name_en": b["name_en"]}
+                # A family pack has a price (and a ticket part) per SIZE; every other bundle has one price and ticket_qty.
+                size = ln.get("size")
+                if b["kind"] == "family":
+                    if size is None:
+                        raise _bad("choose the size of the pack", "bundle.err_size", **names)
+                    srow = c.execute("SELECT * FROM bundle_sizes WHERE bundle_id = ? AND size = ?",
+                                     (b["id"], size)).fetchone()
+                    if srow is None:
+                        raise _bad("that size is not offered", "bundle.err_size_not_offered", n=size, **names)
+                    unit_price, tickets_each, declared = srow["price_bani"], size, srow["ticket_value_bani"]
+                else:
+                    if size is not None:
+                        raise _bad("this bundle has no sizes", "bundle.err_size_unexpected", **names)
+                    unit_price, tickets_each, declared = b["price_bani"], b["ticket_qty"], b["ticket_value_bani"]
+                people = size if b["kind"] == "family" else 1
                 rows = c.execute("SELECT * FROM bundle_items WHERE bundle_id = ? ORDER BY position, id",
                                  (b["id"],)).fetchall()
                 known = {r["id"] for r in rows}
@@ -373,22 +464,26 @@ class BundleCore:
                     if not v["active"]:
                         raise BundleError("not_active", "an item of the bundle is not available", "bundle.err_item_off",
                                           name_ro=v["name_ro"], name_en=v["name_en"])
-                    units = r["qty"] * qty
+                    per_pack = r["qty"] * (people if r["per_person"] else 1)   # 'one popcorn each' multiplies by the size
+                    units = per_pack * qty
                     need[v["vid"]] = need.get(v["vid"], 0) + units
-                    items_total += v["price_bani"] * r["qty"]
+                    items_total += v["price_bani"] * per_pack
                     items.append(self._item_snapshot(v, v["label"], units))
-                perks = [{"label_ro": p["label_ro"], "label_en": p["label_en"], "qty": p["qty"],
-                          "station_kind": p["station_kind"]}
+                perks = [{"label_ro": p["label_ro"], "label_en": p["label_en"],
+                          "qty": p["qty"] * (people if p["per_person"] else 1), "station_kind": p["station_kind"],
+                          "age_restricted": bool(p["age_restricted"])}
                          for p in c.execute("SELECT * FROM bundle_perks WHERE bundle_id = ? ORDER BY position, id",
                                             (b["id"],))]
-                value = default_ticket_value(b["price_bani"], b["ticket_qty"], b["ticket_value_bani"], items_total)
+                if any(i["age_restricted"] for i in items) or any(p["age_restricted"] for p in perks):
+                    plan.age_restricted = True
+                value = default_ticket_value(unit_price, tickets_each, declared, items_total)
                 plan.lines.append({"kind": "bundle", "bundle_id": b["id"], "item_id": None, "variant_id": None,
-                                   "qty": qty, "unit_price_bani": b["price_bani"], "ticket_qty": b["ticket_qty"],
+                                   "qty": qty, "unit_price_bani": unit_price, "ticket_qty": tickets_each,
                                    "ticket_value_bani": value, "name_ro": b["name_ro"], "name_en": b["name_en"],
                                    "variant_label": ", ".join(i["variant_label"] for i in items if i["variant_label"]),
-                                   "perks": perks, "items": items})
-                plan.tickets += b["ticket_qty"] * qty
-                plan.subtotal += b["price_bani"] * qty
+                                   "perks": perks, "items": items, "size": size})
+                plan.tickets += tickets_each * qty
+                plan.subtotal += unit_price * qty
                 bundle_take[b["id"]] = bundle_take.get(b["id"], 0) + qty
             else:
                 v = self._variant(c, vcache, ln["variant_id"])
@@ -398,13 +493,19 @@ class BundleCore:
                     raise BundleError("not_active", "this item is not on sale", "bundle.err_item_off",
                                       name_ro=v["name_ro"], name_en=v["name_en"])
                 need[v["vid"]] = need.get(v["vid"], 0) + qty
+                if v["age_restricted"]:
+                    plan.age_restricted = True
                 plan.lines.append({"kind": "addon", "bundle_id": None, "item_id": v["item_id"], "variant_id": v["vid"],
                                    "qty": qty, "unit_price_bani": v["price_bani"], "ticket_qty": 0,
                                    "ticket_value_bani": 0, "name_ro": v["name_ro"], "name_en": v["name_en"],
                                    "variant_label": v["label"], "perks": [],
                                    "items": [self._item_snapshot(v, v["label"], qty)]})
                 plan.subtotal += v["price_bani"] * qty
-        if not 1 <= plan.tickets <= MAX_QTY:
+        # An order has 1 to MAX_QTY tickets, with ONE exception: a food & drinks pre-order (only bundles of kind 'food', no
+        # plain tickets) has none. It does not touch the event's capacity, owes no commission and must cost something.
+        food_only = (plain_qty == 0 and bool(parsed) and all(
+            ln["kind"] == "bundle" and bundles[ln["bundle_id"]]["kind"] == "food" for ln in parsed))
+        if plan.tickets > MAX_QTY or (plan.tickets == 0 and not (food_only and plan.subtotal > 0)):
             raise _bad(f"an order needs between 1 and {MAX_QTY} tickets in all", "bundle.err_tickets", n=MAX_QTY)
         if self._voucher_count(plan) > MAX_VOUCHERS_PER_ORDER:
             raise _bad("too many items in one order", "bundle.err_too_many")
@@ -472,17 +573,18 @@ class BundleCore:
             lid = str(uuid.uuid4())
             c.execute("INSERT INTO order_lines (id, order_id, seq, kind, bundle_id, item_id, variant_id, qty, "
                       "unit_price_bani, ticket_qty, ticket_value_bani, name_ro, name_en, variant_label, perks_json, "
-                      "stock_taken) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                      "stock_taken, size) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                       (lid, order_id, seq, ln["kind"], ln["bundle_id"], ln["item_id"], ln["variant_id"], ln["qty"],
                        ln["unit_price_bani"], ln["ticket_qty"], ln["ticket_value_bani"], ln["name_ro"], ln["name_en"],
-                       ln["variant_label"], json.dumps(ln["perks"], separators=(",", ":")), ln["stock_taken"]))
+                       ln["variant_label"], json.dumps(ln["perks"], separators=(",", ":")), ln["stock_taken"],
+                       ln.get("size")))
             for it in ln["items"]:
                 c.execute("INSERT INTO order_line_items (id, line_id, order_id, item_id, variant_id, qty, "
-                          "unit_price_bani, name_ro, name_en, option_ro, option_en, variant_label, category) "
-                          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                          "unit_price_bani, name_ro, name_en, option_ro, option_en, variant_label, category, age_restricted) "
+                          "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                           (str(uuid.uuid4()), lid, order_id, it["item_id"], it["variant_id"], it["qty"],
                            it["unit_price_bani"], it["name_ro"], it["name_en"], it["option_ro"], it["option_en"],
-                           it["variant_label"], it["category"]))
+                           it["variant_label"], it["category"], 1 if it.get("age_restricted") else 0))
 
     @staticmethod
     def sig_of(c, order_id: str):
@@ -556,6 +658,38 @@ class BundleCore:
     def has_lines(c, order_id: str) -> bool:
         return c.execute("SELECT 1 FROM order_meta WHERE order_id = ?", (order_id,)).fetchone() is not None
 
+    @staticmethod
+    def lines_restricted(c, lines) -> bool:
+        """Does any NORMALIZED line hold an item or a perk the venue marked "contains alcohol (18+)" (kronvenue/age.py)? Plain
+        reads of the current flags: checkout asks this before the order is made; the order then keeps its own snapshot."""
+        bundle_ids = sorted({ln["bundle_id"] for ln in lines if ln["kind"] == "bundle"})
+        variant_ids = sorted({ln["variant_id"] for ln in lines if ln["kind"] == "addon"})
+        if bundle_ids:
+            marks = ",".join("?" * len(bundle_ids))      # only placeholders are built here; the ids are parameters
+            if c.execute(f"SELECT 1 FROM bundle_items bi JOIN merch_items i ON i.id = bi.item_id "
+                         f"WHERE bi.bundle_id IN ({marks}) AND i.age_restricted = 1 "
+                         f"UNION ALL SELECT 1 FROM bundle_perks WHERE bundle_id IN ({marks}) AND age_restricted = 1 LIMIT 1",
+                         bundle_ids + bundle_ids).fetchone() is not None:
+                return True
+        if variant_ids:
+            marks = ",".join("?" * len(variant_ids))
+            if c.execute(f"SELECT 1 FROM merch_variants v JOIN merch_items i ON i.id = v.item_id "
+                         f"WHERE v.id IN ({marks}) AND i.age_restricted = 1 LIMIT 1", variant_ids).fetchone() is not None:
+                return True
+        return False
+
+    @staticmethod
+    def record_age(c, order_id: str, age: int, reason: str, version: str, wording: str, lang: str, now_s: str) -> None:
+        """Keep what the buyer ticked with the order (once: a replay of the same checkout changes nothing)."""
+        c.execute("INSERT OR IGNORE INTO age_confirmations (order_id, age, reason, wording_version, wording, lang, "
+                  "confirmed_at) VALUES (?,?,?,?,?,?,?)", (order_id, age, reason, version, wording, lang, now_s))
+
+    @staticmethod
+    def age_confirmation(c, order_id: str):
+        """The stored confirmation of an order as a dict, or None."""
+        r = c.execute("SELECT * FROM age_confirmations WHERE order_id = ?", (order_id,)).fetchone()
+        return None if r is None else dict(r)
+
     def on_paid(self, c, order_id: str, event_id: str, now_s: str) -> None:
         """Issue the vouchers of a paid order: one per perk unit and one per merch unit. Runs once per order."""
         if not self.has_lines(c, order_id):
@@ -568,14 +702,14 @@ class BundleCore:
                     for p in json.loads(ln["perks_json"]):
                         for _ in range(p["qty"]):
                             self._voucher(c, order_id, event_id, ln["id"], "perk", p["label_ro"], p["label_en"],
-                                          None, None, "", p["station_kind"], now_s)
+                                          None, None, "", p["station_kind"], now_s, bool(p.get("age_restricted")))
             for it in c.execute("SELECT * FROM order_line_items WHERE line_id = ? ORDER BY id", (ln["id"],)).fetchall():
                 label_ro = self._label(it["name_ro"], it["option_ro"], it["variant_label"])
                 label_en = self._label(it["name_en"], it["option_en"], it["variant_label"])
                 kind = "bar" if it["category"] == "concession" else "merch"
                 for _ in range(it["qty"]):
                     self._voucher(c, order_id, event_id, ln["id"], "merch", label_ro, label_en, it["item_id"],
-                                  it["variant_id"], it["variant_label"], kind, now_s)
+                                  it["variant_id"], it["variant_label"], kind, now_s, bool(it["age_restricted"]))
 
     @staticmethod
     def _label(name: str, option: str, variant: str) -> str:
@@ -585,11 +719,11 @@ class BundleCore:
 
     @staticmethod
     def _voucher(c, order_id, event_id, line_id, kind, label_ro, label_en, item_id, variant_id, variant_label,
-                 station_kind, now_s) -> None:
+                 station_kind, now_s, age_restricted=False) -> None:
         c.execute("INSERT INTO vouchers (id, order_id, event_id, line_id, kind, label_ro, label_en, item_id, variant_id, "
-                  "variant_label, station_kind, status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,'unused',?)",
+                  "variant_label, station_kind, status, created_at, age_restricted) VALUES (?,?,?,?,?,?,?,?,?,?,?,'unused',?,?)",
                   (str(uuid.uuid4()), order_id, event_id, line_id, kind, label_ro, label_en, item_id, variant_id,
-                   variant_label, station_kind, now_s))
+                   variant_label, station_kind, now_s, 1 if age_restricted else 0))
 
     @staticmethod
     def on_void(c, order_id: str) -> None:
@@ -623,7 +757,7 @@ class BundleCore:
                         "unit_price_bani": ln["unit_price_bani"], "total_bani": ln["unit_price_bani"] * ln["qty"],
                         "ticket_qty": ln["ticket_qty"], "ticket_value_bani": ln["ticket_value_bani"],
                         "name_ro": ln["name_ro"], "name_en": ln["name_en"], "variant_label": ln["variant_label"],
-                        "items": items, "perks": json.loads(ln["perks_json"])})
+                        "size": ln["size"], "items": items, "perks": json.loads(ln["perks_json"])})
         return out
 
     def vouchers_for(self, c, order_id: str) -> list[dict]:
@@ -635,6 +769,7 @@ class BundleCore:
         return {"id": r["id"], "order_id": r["order_id"], "event_id": r["event_id"], "kind": r["kind"],
                 "label_ro": r["label_ro"], "label_en": r["label_en"], "variant_label": r["variant_label"],
                 "station_kind": r["station_kind"], "status": r["status"], "redeemed_at": r["redeemed_at"],
+                "age_restricted": bool(r["age_restricted"]),
                 "token": self.voucher_token(r["id"], r["event_id"], r["key_version"])}
 
     def voucher_token(self, voucher_id: str, event_id: str, key_version: int) -> str:

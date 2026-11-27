@@ -63,6 +63,17 @@ OTHER_EXTENSIONS = {
                              "settle); tested in tests/test_bundles.py",
     "kronvenue.ext_stations": "bar and merch stations that redeem voucher QR codes: a device login for venue staff, like the "
                               "POS, not the ticketing API; tested in tests/test_stations.py",
+    "kronvenue.ext_consent": "marketing consent: the venue-only audience of buyers who opted in (personal data), its "
+                             "settings, and the checkout wrapper that stores the two optional opt-in flags after a sale; not "
+                             "part of the integrator contract yet; tested in tests/test_consent.py",
+    "kronvenue.ext_admin": "admin API, documented in docs/ADMIN-API.md (the platform owner's superuser tokens, not venue "
+                           "keys; it also wraps the three venue routes that create a venue or complete its onboarding, "
+                           "to queue the CRM webhooks); tested in tests/test_admin.py",
+    "kronvenue.ext_prices": "price cards and ticket categories: the venue's card editor, holiday list and event format, the "
+                            "buyer's category quote, and the checkout wrapper for `categories` / `member_token` (a body without "
+                            "them goes on untouched); not part of the integrator contract yet; tested in tests/test_prices.py",
+    "kronvenue.ext_members": "the venue's loyalty programme and member list (personal data) and the buyer's one-time-code "
+                             "member check; not part of the integrator contract; tested in tests/test_members.py",
 }
 
 EXCLUDED = {

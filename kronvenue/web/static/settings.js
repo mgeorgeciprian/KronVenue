@@ -116,7 +116,12 @@
 
   /* ---- tabs (arrow keys move between them) ---- */
   var tabs = ['items', 'bundles', 'stations'];
+  function kindLabel(kind) {
+    return { food: t('bundle.kind_food'), ticket_food: t('bundle.kind_ticket_food'), ticket_merch: t('bundle.kind_ticket_merch'),
+      family: t('bundle.kind_family'), custom: t('bundle.kind_custom') }[kind] || kind;
+  }
   function showTab(name, focus) {
+    if (name === 'bundles' && window.KV_CONFIG) window.KV_CONFIG.refresh();     /* the catalogue may have changed meanwhile */
     tabs.forEach(function (n) {
       var on = n === name;
       $('tab-' + n).setAttribute('aria-selected', on ? 'true' : 'false');
@@ -202,6 +207,7 @@
       option_name_ro: input('text', item ? item.option_name_ro : '', { maxlength: '30' }),
       option_name_en: input('text', item ? item.option_name_en : '', { maxlength: '30' }) };
     var addon = check(t('bundle.s_addon'), item ? item.addon : false, t('bundle.s_addon_hint'));
+    var alcohol = check(t('age.item_flag'), item ? item.age_restricted : false, t('age.item_flag_hint'));   /* ticked by the venue, never guessed */
     form.fields = f;
     form.err = h('p', { 'class': 'error', role: 'alert' });
     var rows = [];   /* variants, on create only */
@@ -221,6 +227,7 @@
     form.appendChild(fld(t('bundle.s_option_ro'), f.option_name_ro, t('bundle.s_option_hint')));
     form.appendChild(fld(t('bundle.s_option_en'), f.option_name_en));
     form.appendChild(addon.wrap);
+    form.appendChild(alcohol.wrap);
     if (!item) {
       form.appendChild(h('h4', {}, t('bundle.s_variants')));
       form.appendChild(h('p', { 'class': 'hint' }, t('bundle.s_variants_hint')));
@@ -242,7 +249,8 @@
       if (!ok) return;
       var body = { name_ro: f.name_ro.value, name_en: f.name_en.value, desc_ro: f.desc_ro.value, desc_en: f.desc_en.value,
         category: f.category.value, price_bani: price, vat_rate_bps: parseInt(f.vat_rate_bps.value, 10),
-        option_name_ro: f.option_name_ro.value, option_name_en: f.option_name_en.value, addon: addon.el.checked };
+        option_name_ro: f.option_name_ro.value, option_name_en: f.option_name_en.value, addon: addon.el.checked,
+        age_restricted: alcohol.el.checked };
       if (!item) {
         body.variants = [];
         for (var i = 0; i < rows.length; i++) {
@@ -267,6 +275,7 @@
     var title = h('h3', {}, [nm(item, 'name')]);
     if (!item.active) title.appendChild(badge(t('bundle.s_inactive'), 'bad'));
     if (item.addon) title.appendChild(badge(t('bundle.s_is_addon')));
+    if (item.age_restricted) title.appendChild(badge(t('age.badge')));
     li.appendChild(title);
     li.appendChild(h('p', { 'class': 'muted' }, t('bundle.cat_' + item.category) + ' · ' + KV.money(item.price_bani) +
       ' · ' + t('bundle.s_vat_info', { pct: item.vat_rate_bps / 100 }) + (nm(item, 'option_name') ? ' · ' + nm(item, 'option_name') : '')));
@@ -315,16 +324,44 @@
     return o;
   }
 
-  function previewSpec(b) {
-    return { id: b.id, name: nm(b, 'name'), description: nm(b, 'desc'), price_bani: b.price_bani, ticket_qty: b.ticket_qty,
+  /* the ticket price the savings are computed against: the chosen event's, else the lowest of the venue's events */
+  function refTicketPrice(eventId) {
+    var ev = eventId ? state.events.filter(function (e) { return e.id === eventId; })[0] : null;
+    if (ev) return { price: ev.price_bani, event: ev.title };
+    var prices = state.events.filter(function (e) { return e.status !== 'cancelled'; }).map(function (e) { return e.price_bani; });
+    return { price: prices.length ? Math.min.apply(null, prices) : 0, event: '' };
+  }
+
+  /* what a buyer sees for this bundle (the public shape bundles.js draws), with "you save" computed from list prices */
+  function previewSpec(b, ref) {
+    if (ref === undefined) ref = refTicketPrice(b.event_id || '').price;
+    var family = b.kind === 'family';
+    function itemsTotal(people) {
+      return b.items.reduce(function (sum, bi) {
+        var it = itemById(bi.item_id);
+        return sum + (it ? it.price_bani * bi.qty * (bi.per_person ? people : 1) : 0);
+      }, 0);
+    }
+    var sizes = family ? (b.sizes || []).map(function (s) {
+      var apart = s.size * ref + itemsTotal(s.size);
+      return { size: s.size, price_bani: s.price_bani, separate_bani: apart, save_bani: Math.max(0, apart - s.price_bani) };
+    }) : [];
+    var price = family ? (sizes.length ? Math.min.apply(null, sizes.map(function (s) { return s.price_bani; })) : 0) : b.price_bani;
+    var apart = family ? (sizes[0] ? sizes[0].separate_bani : 0) : b.ticket_qty * ref + itemsTotal(1);
+    var spec = { id: b.id, kind: b.kind || 'custom', name: nm(b, 'name'), description: nm(b, 'desc'), note: nm(b, 'note'),
+      price_bani: price, ticket_qty: b.ticket_qty, sizes: sizes, separate_bani: apart,
+      save_bani: family ? (sizes[0] ? sizes[0].save_bani : 0) : Math.max(0, apart - price),
       max_per_order: b.max_per_order, left: b.stock, sold_out: false,
       items: b.items.map(function (bi) {
         var it = itemById(bi.item_id) || { variants: [] };
-        return { id: bi.id, name: nm(it, 'name'), qty: bi.qty, option: nm(it, 'option_name'), chooses: bi.buyer_chooses,
+        return { id: bi.id, name: nm(it, 'name'), qty: bi.qty, option: nm(it, 'option_name'), chooses: bi.buyer_chooses, per_person: !!bi.per_person,
+          age_restricted: !!it.age_restricted,
           variants: it.variants.filter(function (v) { return v.active && (bi.buyer_chooses || v.id === bi.variant_id); })
             .map(function (v) { return { id: v.id, label: v.label, left: v.stock, sold_out: v.stock !== null && v.stock <= 0 }; }) };
       }),
-      perks: b.perks.map(function (q) { return { label: nm(q, 'label'), qty: q.qty, station_kind: q.station_kind }; }) };
+      perks: b.perks.map(function (q) { return { label: nm(q, 'label'), qty: q.qty, station_kind: q.station_kind, per_person: !!q.per_person, age_restricted: !!q.age_restricted }; }) };
+    spec.age_restricted = spec.items.some(function (i) { return i.age_restricted; }) || spec.perks.some(function (p) { return p.age_restricted; });
+    return spec;
   }
 
   function bundleForm(b, done) {
@@ -457,22 +494,35 @@
     var li = h('li', { 'class': 'card bundle-admin' + (b.active ? '' : ' off') });
     var title = h('h3', {}, [nm(b, 'name')]);
     title.appendChild(badge(b.active ? t('bundle.s_on') : t('bundle.s_draft'), b.active ? '' : 'bad'));
+    title.appendChild(badge(kindLabel(b.kind)));
     li.appendChild(title);
-    li.appendChild(h('p', { 'class': 'muted' }, KV.money(b.price_bani) + ' · ' + t('bundle.js_incl_tickets', { n: b.ticket_qty }) + ' · ' +
+    var family = b.kind === 'family';
+    li.appendChild(h('p', { 'class': 'muted' }, (family ? t('bundle.js_from', { price: KV.money(b.price_bani) }) : KV.money(b.price_bani)) + ' · ' +
+      (family ? t('bundle.js_incl_tickets_each') : b.kind === 'food' ? t('bundle.c_no_ticket') : t('bundle.js_incl_tickets', { n: b.ticket_qty })) + ' · ' +
       (b.event_title || t('bundle.s_all_events'))));
     var facts = h('ul', { 'class': 'plain' });
-    facts.appendChild(h('li', {}, t('bundle.s_ticket_part', { part: KV.money(b.ticket_value_effective_bani), items: KV.money(b.items_total_bani) })));
+    if (family) {
+      facts.appendChild(h('li', {}, t('bundle.c_sizes_summary', { list: b.sizes.map(function (s) { return s.size + ': ' + KV.money(s.price_bani); }).join(' · ') })));
+      if (nm(b, 'note')) facts.appendChild(h('li', {}, nm(b, 'note')));
+    } else if (b.kind !== 'food') {
+      facts.appendChild(h('li', {}, t('bundle.s_ticket_part', { part: KV.money(b.ticket_value_effective_bani), items: KV.money(b.items_total_bani) })));
+    }
     b.items.forEach(function (bi) {
       var it = itemById(bi.item_id);
-      facts.appendChild(h('li', {}, bi.qty + ' × ' + nm(bi, 'name') + ' (' + (bi.buyer_chooses ? t('bundle.s_buyer_chooses') : (bi.variant_label || t('bundle.js_standard'))) + ')' + (it && !it.active ? ' - ' + t('bundle.s_inactive') : '')));
+      facts.appendChild(h('li', {}, bi.qty + ' × ' + nm(bi, 'name') + ' (' + (bi.buyer_chooses ? t('bundle.s_buyer_chooses') : (bi.variant_label || t('bundle.js_standard'))) +
+        (bi.per_person ? ', ' + t('bundle.c_each_person') : '') + ')' + (it && !it.active ? ' - ' + t('bundle.s_inactive') : '')));
     });
-    b.perks.forEach(function (p) { facts.appendChild(h('li', {}, p.qty + ' × ' + nm(p, 'label') + ' (' + t('bundle.s_perk_at_' + p.station_kind) + ')')); });
+    b.perks.forEach(function (p) { facts.appendChild(h('li', {}, p.qty + ' × ' + nm(p, 'label') + ' (' + t('bundle.s_perk_at_' + p.station_kind) + (p.per_person ? ', ' + t('bundle.c_each_person') : '') + ')')); });
     if (b.stock !== null) facts.appendChild(h('li', {}, t('bundle.s_bundle_stock') + ': ' + b.stock));
     if (b.sale_from || b.sale_until) facts.appendChild(h('li', {}, (b.sale_from ? KV.when(b.sale_from) : '...') + ' → ' + (b.sale_until ? KV.when(b.sale_until) : '...')));
     li.appendChild(facts);
     li.appendChild(h('div', { 'class': 'actions' }, [
       btn(t('bundle.s_edit'), function () {
         slot.textContent = '';
+        if (b.kind !== 'custom' && window.KV_CONFIG) {       /* the configurator edits every typed bundle */
+          window.KV_CONFIG.open(slot, { bundle: b, onDone: function (changed) { if (changed) reload('bundles'); } });
+          return;
+        }
         slot.appendChild(bundleForm(b, function (changed) { slot.textContent = ''; if (changed) reload('bundles'); }));
         slot.scrollIntoView && slot.scrollIntoView({ block: 'nearest' });
       }, '', t('bundle.s_edit_n', { name: nm(b, 'name') })),
@@ -491,8 +541,11 @@
     slot.textContent = '';
     var ul = h('ul', { 'class': 'list bundle-list' });
     if (window.KV_BUNDLE_UI) ul.appendChild(window.KV_BUNDLE_UI.card(previewSpec(b), { preview: true }));
+    var ref = refTicketPrice(b.event_id || '');
     slot.appendChild(h('section', { 'class': 'card note', 'aria-label': t('bundle.s_preview') }, [
       h('h3', {}, t('bundle.s_preview_h')), h('p', { 'class': 'hint' }, t('bundle.s_preview_p')), ul,
+      h('p', { 'class': 'hint' }, ref.event ? t('bundle.c_ref_price', { event: ref.event, price: KV.money(ref.price) })
+        : ref.price ? t('bundle.c_ref_price_all', { price: KV.money(ref.price) }) : t('bundle.c_ref_none')),
       btn(t('bundle.s_close'), function () { slot.textContent = ''; })
     ]));
   }
@@ -517,16 +570,23 @@
             draw('items'); drawBundles();
             var made = state.bundles.filter(function (x) { return x.id === r.data.bundle.id; })[0];
             var slot2 = $('bundle-slot');
-            if (slot2 && made) { slot2.textContent = ''; slot2.appendChild(bundleForm(Object.assign({}, made, { fromTemplate: true }), function (ch) { slot2.textContent = ''; if (ch) reload('bundles'); })); slot2.scrollIntoView && slot2.scrollIntoView({ block: 'nearest' }); }
+            if (slot2 && made && window.KV_CONFIG) {            /* the draft opens in the configurator, at the details step */
+              window.KV_CONFIG.open(slot2, { bundle: made, fromTemplate: true, onDone: function (ch) { if (ch) reload('bundles'); } });
+            }
           });
         });
       }, '', t('bundle.s_template_n', { name: tp.name }))));
     });
     p.appendChild(tl);
-    p.appendChild(btn(t('bundle.s_new_bundle'), function () {
-      slot.textContent = '';
-      slot.appendChild(bundleForm(null, function (changed) { slot.textContent = ''; if (changed) reload('bundles'); }));
-    }, 'primary'));
+    p.appendChild(h('div', { 'class': 'actions' }, [
+      btn(t('bundle.s_new_bundle'), function () {
+        slot.textContent = '';
+        if (window.KV_CONFIG) window.KV_CONFIG.open(slot, { onDone: function (changed) { if (changed) reload('bundles'); } });
+      }, 'primary'),
+      btn(t('bundle.c_advanced'), function () {            /* the older free-form editor, for a bundle of no particular type */
+        slot.textContent = '';
+        slot.appendChild(bundleForm(null, function (changed) { slot.textContent = ''; if (changed) reload('bundles'); }));
+      }, 'small')]));
     slot.id = 'bundle-slot';
     p.appendChild(slot);
     if (!state.bundles.length) p.appendChild(h('p', { 'class': 'muted box' }, t('bundle.s_bundles_none')));
@@ -632,6 +692,11 @@
     });
     box.appendChild(ul);
   }
+
+  /* what the bundle configurator (configurator.js) uses */
+  window.KV_SETTINGS = { state: state, lang: lang, api: api, nm: nm, uid: uid, input: input, select: select, check: check, fld: fld, bad: bad,
+    btn: btn, flash: flash, itemById: itemById, eventOptions: eventOptions, toBani: toBani, fromBani: fromBani, toInt: toInt,
+    localInput: localInput, previewSpec: previewSpec, refTicketPrice: refTicketPrice, showTab: showTab };
 
   /* =========================================================== start */
   $('f-login').addEventListener('submit', function (ev) {

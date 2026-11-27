@@ -13,14 +13,12 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from bundle_support import BundleApiBase, Catalogue, addon_line, bundle_line  # noqa: E402
+from bundle_support import BundleApiBase, BundleEngineCase, addon_line, bundle_line  # noqa: E402
 from qa_support import BUYER as API_BUYER  # noqa: E402
 from qa_support import STARTS as STARTS_API  # noqa: E402
-from qa_support import EngineCase  # noqa: E402
 
 from kronvenue import bundles_core, db, i18n, pricing, tokens  # noqa: E402
 from kronvenue.bundles_core import BundleError  # noqa: E402
-from kronvenue.engine import EngineError  # noqa: E402
 
 BUYER = {"buyer_name": "Ion Popescu", "buyer_phone": "0722 123 456"}
 ROOT = Path(__file__).resolve().parent.parent
@@ -29,40 +27,6 @@ STATIC = ROOT / "kronvenue" / "web" / "static"
 
 def uuid_hex() -> str:
     return uuid.uuid4().hex
-
-
-class BundleEngineCase(EngineCase):
-    def setUp(self):
-        super().setUp()
-        self.cat = Catalogue(self.eng)
-        self.vid = self.venue()
-        self.n_orders = 0
-
-    def std_event(self, vid=None, **kw):
-        """An event on the standard tier (the first two events of a venue are the free trial)."""
-        vid = vid or self.vid
-        for _ in range(2):
-            self.event(vid)
-        return self.event(vid, **kw)
-
-    def buy(self, ev, lines, qty=0, email=None, key=None, pay=False, **kw):
-        self.n_orders += 1
-        o = self.eng.reserve(ev["id"], email or f"buyer{self.n_orders}@example.ro", qty,
-                             key or f"idem-key-{self.n_orders:04d}", lines=lines, **{**BUYER, **kw})
-        if pay and o["status"] == "pending":
-            self.eng.confirm_paid(f"psp-{o['id']}", o["id"], f"ref-{o['id']}")
-            o = self.eng.get_order(o["id"])
-        return o
-
-    def code_of(self, fn):
-        with self.assertRaises(EngineError) as cm:
-            fn()
-        return cm.exception.code
-
-    def error_of(self, fn):
-        with self.assertRaises(EngineError) as cm:
-            fn()
-        return cm.exception
 
 
 class Pricing(BundleEngineCase):
@@ -478,6 +442,20 @@ class Tokens(unittest.TestCase):
         self.assertIsNone(tokens.verify_voucher(tokens.voucher_key(self.master, "e1", 2), t))
         self.assertIsNone(tokens.verify_voucher(tokens.voucher_key(b"another-secret", "e1", 1), t))
 
+    def test_only_the_canonical_spelling_of_a_voucher_code_is_a_voucher(self):
+        import base64
+        import uuid
+        k = tokens.voucher_key(self.master, "e1", 1)
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        for _ in range(40):                       # whatever the last character happens to be
+            rid = uuid.uuid4()
+            real = tokens.sign_voucher(k, rid)
+            twin = real[:-1] + alphabet[alphabet.index(real[-1]) ^ 1]
+            self.assertEqual(base64.urlsafe_b64decode(real + "="), base64.urlsafe_b64decode(twin + "="))
+            self.assertEqual(tokens.verify_voucher(k, real), rid)
+            self.assertIsNone(tokens.verify_voucher(k, twin), "the same bytes spelled another way")
+            self.assertIsNone(tokens.split_id(twin))
+
     def test_garbage_never_raises(self):
         k = tokens.voucher_key(self.master, "e1", 1)
         for bad in ("", "x", "!" * 43, "A" * 43, "A" * 44, None, 5, "é" * 43):
@@ -667,18 +645,25 @@ class ApiBundles(BundleApiBase):
     def test_every_template_makes_an_inactive_draft_the_venue_then_edits(self):
         listed = self.req("GET", "/api/bundles/templates?lang=en", headers=self.h).json()["templates"]
         self.assertEqual([t["key"] for t in listed],
-                         ["family", "tshirt", "vinyl", "stationery", "popcorn_drink", "dance_drink"])
-        self.assertEqual(listed[0]["name"], "Family 2+2")
-        self.assertEqual(self.req("GET", "/api/bundles/templates?lang=ro", headers=self.h).json()["templates"][1]["name"],
+                         ["food_preorder", "popcorn_drink", "tshirt", "vinyl", "stationery", "dance_drink", "family"])
+        self.assertEqual([t["kind"] for t in listed],
+                         ["food", "ticket_food", "ticket_merch", "ticket_merch", "ticket_merch", "ticket_food", "family"])
+        self.assertEqual(listed[0]["name"], "Food & drinks pre-order")
+        self.assertEqual(listed[6]["name"], "Family pack, 2 to 5 people")
+        self.assertEqual(self.req("GET", "/api/bundles/templates?lang=ro", headers=self.h).json()["templates"][2]["name"],
                          "Bilet + tricou (alegi mărimea)")
-        expect = {"family": (4, 0, 0), "tshirt": (1, 1, 5), "vinyl": (1, 1, 2), "stationery": (1, 1, 1),
-                  "popcorn_drink": (1, 2, 2), "dance_drink": (1, 0, 0)}
-        for key, (tickets, n_items, n_variants) in expect.items():
+        expect = {  # key: (kind, tickets, items, variants made, sizes)
+            "food_preorder": ("food", 0, 2, 2, 0), "popcorn_drink": ("ticket_food", 1, 2, 2, 0),
+            "tshirt": ("ticket_merch", 1, 1, 5, 0), "vinyl": ("ticket_merch", 1, 1, 2, 0),
+            "stationery": ("ticket_merch", 1, 1, 1, 0), "dance_drink": ("ticket_food", 1, 0, 0, 0),
+            "family": ("family", 0, 0, 0, 4)}
+        for key, (kind, tickets, n_items, n_variants, n_sizes) in expect.items():
             with self.subTest(key):
                 r = self.post(f"/api/bundles/templates/{key}", {})
                 self.assertEqual(r.status, 201, r.text)
                 b = r.json()["bundle"]
-                self.assertEqual((b["active"], b["ticket_qty"], len(b["items"])), (False, tickets, n_items))
+                self.assertEqual((b["active"], b["kind"], b["ticket_qty"], len(b["items"]), len(b["sizes"])),
+                                 (False, kind, tickets, n_items, n_sizes))
                 self.assertEqual(sum(len(i["variants"]) for i in r.json()["items"]), n_variants)
                 # a draft is not for sale
                 pub = self.req("GET", f"/api/public/events/{self.std['id']}/bundles").json()
@@ -688,7 +673,7 @@ class ApiBundles(BundleApiBase):
         self.assertEqual((dance["perks"][0]["label_en"], dance["perks"][0]["station_kind"]), ("Free drink", "bar"))
         tshirt = [i for i in self.req("GET", "/api/merch/items", headers=self.h).json()["items"] if i["name_en"] == "Band T-shirt"][0]
         self.assertEqual([(v["label"], v["stock"]) for v in tshirt["variants"]], [(s, 0) for s in ("S", "M", "L", "XL", "XXL")])
-        self.assertEqual(self.req("GET", "/api/bundles/templates", headers=self.oh).json()["templates"][0]["key"], "family")
+        self.assertEqual(self.req("GET", "/api/bundles/templates", headers=self.oh).json()["templates"][0]["key"], "food_preorder")
         self.assertEqual(self.req("GET", "/api/bundles", headers=self.oh).json()["bundles"], [], "templates make rows for ONE venue")
 
     # ------------------------------------------------------------------ what the buyer sees
@@ -929,8 +914,9 @@ class ApiBundles(BundleApiBase):
         plain = self.script_srcs(self.req("GET", f"/e/{self.std['id']}").text)
         self.make_bundle()
         page = self.req("GET", f"/e/{self.std['id']}?lang=en").text
-        self.assertEqual(self.script_srcs(page), plain + ["/static/bundles.js"], "one script more, and it comes last")
-        self.assertEqual(page.count("<script"), len(plain) + 1, "no inline script")
+        self.assertEqual(self.script_srcs(page), plain + ["/static/bundles.js", "/static/age.js"],
+                         "two scripts more (the picker, then the age confirmation), and they come last")
+        self.assertEqual(page.count("<script"), len(plain) + 2, "no inline script")
         self.assertIn('<link rel="stylesheet" href="/static/bundles.css">', page)
         self.assertIn('id="bundles"', page)
         self.assertIn(f'data-url="/api/public/events/{self.std["id"]}/bundles"', page)
@@ -954,7 +940,8 @@ class ApiBundles(BundleApiBase):
         r = self.req("GET", "/settings?lang=en")
         self.assertEqual(r.status, 200)
         t = r.text
-        self.assertEqual(self.script_srcs(t), ["/static/i18n.js", "/static/common.js", "/static/bundles.js", "/static/settings.js"])
+        self.assertEqual(self.script_srcs(t), ["/static/i18n.js", "/static/common.js", "/static/bundles.js", "/static/settings.js",
+                                               "/static/configurator.js"])
         self.assertIn('href="/static/bundles.css"', t)
         for k in ("bundle.tab_items", "bundle.tab_bundles", "bundle.tab_stations"):
             self.assertIn(i18n.EN[k], t)
@@ -1006,7 +993,7 @@ class Escaping(BundleApiBase):
         self.assertEqual(r.json()["bundles"][0]["name"], self.EVIL)
 
     def test_the_browser_scripts_never_build_markup_from_text(self):
-        for name in ("bundles.js", "settings.js", "bundlesdash.js"):
+        for name in ("bundles.js", "settings.js", "bundlesdash.js", "configurator.js"):
             src = (STATIC / name).read_text(encoding="utf-8")
             for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "setAttribute('style'"):
                 self.assertNotIn(bad, src, f"{name}: {bad}")
@@ -1176,16 +1163,22 @@ class Texts(unittest.TestCase):
         src = ""
         for rel in ("kronvenue/ext_bundles.py", "kronvenue/bundles_core.py", "kronvenue/ext_stations.py",
                     "kronvenue/web/static/bundles.js", "kronvenue/web/static/settings.js", "kronvenue/web/static/event.js",
-                    "kronvenue/web/static/bundlesdash.js", "kronvenue/web/station/station.js"):
-            src += (ROOT / rel).read_text(encoding="utf-8")
+                    "kronvenue/web/static/bundlesdash.js", "kronvenue/web/station/station.js", "kronvenue/pages.py",
+                    "kronvenue/web/static/configurator.js"):
+            if (ROOT / rel).exists():
+                src += (ROOT / rel).read_text(encoding="utf-8")
         used = set(re.findall(r"""['"]((?:bundle|station)\.[a-z_0-9-]+)['"]""", src))
-        families = ("bundle.cat_", "bundle.res_", "bundle.s_kind_", "bundle.s_perk_at_", "bundle.state_", "bundle.where_")
+        families = ("bundle.cat_", "bundle.res_", "bundle.s_kind_", "bundle.s_perk_at_", "bundle.state_", "bundle.where_",
+                    "bundle.js_group_", "bundle.kind_", "bundle.c_type_")
         for k in used - set(families):
             self.assertIn(k, i18n.RO, k)
         for fam, members in (("bundle.cat_", ("merch", "stationery", "media", "concession", "other")),
                              ("bundle.res_", ("accepted", "already_redeemed", "forged", "wrong_station", "void", "event_over")),
                              ("bundle.s_kind_", ("bar", "merch", "door-merch")), ("bundle.s_perk_at_", ("bar", "merch", "other")),
-                             ("bundle.state_", ("redeemed", "void")), ("bundle.where_", ("bar", "merch", "other"))):
+                             ("bundle.state_", ("redeemed", "void")), ("bundle.where_", ("bar", "merch", "other")),
+                             ("bundle.js_group_", ("family", "ticket_food", "ticket_merch", "food", "custom")),
+                             ("bundle.kind_", ("family", "ticket_food", "ticket_merch", "food", "custom")),
+                             ("bundle.c_type_", ("family", "ticket_food", "ticket_merch", "food"))):
             for m in members:
                 self.assertIn(fam + m, i18n.RO, fam + m)
         for key in i18n.RO:
@@ -1205,15 +1198,18 @@ class Texts(unittest.TestCase):
                 self.assertTrue(tpl[field].strip(), (tpl["key"], field))
             for it in tpl["items"]:
                 self.assertTrue(it["name_ro"] and it["name_en"])
-            for ref, qty, chooses in tpl["links"]:
-                self.assertLess(ref, len(tpl["items"]))
+            for link in tpl["links"]:
+                self.assertLess(link["item"], len(tpl["items"]))
+            self.assertIn(tpl["bundle"]["kind"], bundles_core.KINDS)
         self.assertEqual([t["key"] for t in bundles_text.TEMPLATES],
-                         ["family", "tshirt", "vinyl", "stationery", "popcorn_drink", "dance_drink"])
+                         ["food_preorder", "popcorn_drink", "tshirt", "vinyl", "stationery", "dance_drink", "family"])
 
 
 class Migration(unittest.TestCase):
     def test_the_postgres_migration_names_every_table(self):
-        sql = (ROOT / "migrations" / "005_bundles.sql").read_text(encoding="utf-8")
+        sql = ((ROOT / "migrations" / "005_bundles.sql").read_text(encoding="utf-8")
+               + (ROOT / "migrations" / "006_food_orders.sql").read_text(encoding="utf-8")
+               + (ROOT / "migrations" / "007_age_check.sql").read_text(encoding="utf-8"))
         import sqlite3
         c = sqlite3.connect(":memory:")
         c.executescript("CREATE TABLE venues (id TEXT PRIMARY KEY); CREATE TABLE events (id TEXT PRIMARY KEY); "
@@ -1222,7 +1218,7 @@ class Migration(unittest.TestCase):
         from kronvenue import ext_stations
         ext_stations.ensure_schema(c)
         tables = {r[0] for r in c.execute("SELECT name FROM sqlite_master WHERE type = 'table'")} - {"venues", "events", "orders", "sqlite_sequence"}
-        self.assertEqual(len(tables), 12)
+        self.assertEqual(len(tables), 14, "13 for bundles, merch and stations, and age_confirmations")
         for t in tables:
             self.assertRegex(sql, rf"CREATE TABLE IF NOT EXISTS {t}\b", t)
 

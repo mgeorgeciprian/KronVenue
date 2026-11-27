@@ -33,7 +33,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 
-from . import api, bundles_core, db, i18n
+from . import age, api, bundles_core, db, i18n
 from .api import ID_RE, ApiError, RateLimiter, Response, json_response
 from .bundles_core import STATION_KINDS
 
@@ -373,7 +373,8 @@ class Stations:
     @staticmethod
     def _voucher_json(v, lang: str) -> dict:
         return {"label": v[f"label_{lang}"] or v["label_ro"], "kind": v["kind"], "variant_label": v["variant_label"],
-                "station_kind": v["station_kind"], "event": v["ev_title"]}
+                "station_kind": v["station_kind"], "event": v["ev_title"],
+                "age_check": age.voucher_age(v["age_restricted"])}   # 18 for an item marked "contains alcohol", else null
 
     def _event_over(self, v, now: datetime) -> bool:
         try:

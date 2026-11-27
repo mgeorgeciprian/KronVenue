@@ -1,0 +1,25 @@
+/* Platform admin page (/admin, admin.js, kronvenue/ext_admin.py). Tokens from app.css only: no colour is written here. */
+.adm .adm-bar { display: flex; flex-wrap: wrap; gap: var(--s3); align-items: center; justify-content: space-between; margin: 0 0 var(--s4); }
+.adm .adm-bar p { margin: 0; min-width: 0; max-width: none; overflow-wrap: anywhere; }
+.adm .adm-search { display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr); align-items: end; }
+@media (min-width: 720px) { .adm .adm-search { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto; } }
+.adm .adm-list { margin-top: var(--s3); }
+.adm .adm-list > li { display: grid; gap: var(--s2); min-width: 0; }
+.adm .adm-list h3, .adm .adm-list p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.adm .adm-meta { color: var(--muted); font-size: var(--fs-sm); }
+.adm .adm-details { font-family: var(--mono); font-size: var(--fs-xs); color: var(--muted); overflow-wrap: anywhere; }
+.adm .adm-facts dd { overflow-wrap: anywhere; }
+.adm .adm-modes { border: 0; padding: 0; margin: 0 0 var(--s3); display: grid; gap: var(--s2); min-width: 0; }
+.adm .adm-modes legend { font-weight: 700; margin-bottom: var(--s2); }
+.adm .adm-confirm { margin-top: var(--s4); }
+.adm .adm-confirm:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.adm #adm-detail:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.adm .actions { display: flex; flex-wrap: wrap; gap: var(--s2); align-items: center; }
+/* app.css styles text inputs only: the plan filter, the expiry window and the date field get the same field look */
+.adm select, .adm input[type=date] {
+  display: block; width: 100%; min-height: 52px; padding: var(--s3) var(--s4); font: inherit; font-size: var(--fs-md); color: var(--fg);
+  background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field);
+}
+.adm select:hover, .adm input[type=date]:hover { border-color: var(--fg); }
+.adm select:focus-visible, .adm input[type=date]:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
+.adm #adm-exp-days { max-width: 16rem; }

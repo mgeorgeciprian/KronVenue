@@ -463,13 +463,34 @@ def pass_images() -> dict[str, bytes]:
 
 # --------------------------------------------------------------------------- Apple Wallet
 
+def _pass_rgb(value, default: str) -> str:
+    """'#1e252b' -> 'rgb(30, 37, 43)' (the pass.json colour format); anything that is not a checked hex colour: default."""
+    if not (isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)):
+        return default
+    return "rgb(%d, %d, %d)" % (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))
+
+
+def brand_logo_png(brand: dict | None) -> bytes | None:
+    """The venue's logo file for logo.png when its Brand plan is active (ext_sites). Wallet needs PNG: a JPEG or WebP
+    logo keeps the KronVenue glyph. The file was parsed and cleaned at upload (ext_posters)."""
+    logo = (brand or {}).get("logo") or {}
+    if logo.get("mime") != "image/png" or not logo.get("file"):
+        return None
+    try:
+        return Path(logo["file"]).read_bytes()
+    except OSError:
+        return None
+
+
 def build_pass_json(creds: AppleCreds, *, lang: str, order: dict, ticket: dict, number: int, count: int, event: dict,
-                    venue: dict) -> dict:
+                    venue: dict, brand: dict | None = None) -> dict:
     """pass.json for one ticket (style eventTicket). The QR message is the signed ticket token. The order id (the
-    bearer secret of every ticket in the order) is deliberately NOT in the pass: a pass can be shared on its own."""
+    bearer secret of every ticket in the order) is deliberately NOT in the pass: a pass can be shared on its own.
+    `brand` (ext_sites, active Brand plan): the venue's name next to its logo and its checked colours."""
     t = lambda key, **kw: i18n.tr(lang, key, **kw)  # noqa: E731
     title = clean(event.get("title"), 120) or "KronVenue"
     place = clean(venue.get("name"), 100)
+    bc = (brand or {}).get("colours") or {}
     start = parse_start(event)
     barcode = {"format": "PKBarcodeFormatQR", "message": ticket["token"], "messageEncoding": "iso-8859-1",
                "altText": f"{t('wallet.f_ticket')} {number}"}
@@ -503,8 +524,9 @@ def build_pass_json(creds: AppleCreds, *, lang: str, order: dict, ticket: dict, 
         "serialNumber": ticket["id"],
         "organizationName": "KronVenue (DEMO)" if creds.demo else "KronVenue",
         "description": description,
-        "logoText": "KronVenue",
-        "backgroundColor": BRAND_BG, "foregroundColor": BRAND_FG, "labelColor": BRAND_LABEL,
+        "logoText": (clean(brand.get("name"), 40) or "KronVenue") if brand else "KronVenue",
+        "backgroundColor": _pass_rgb(bc.get("bg"), BRAND_BG), "foregroundColor": _pass_rgb(bc.get("fg"), BRAND_FG),
+        "labelColor": _pass_rgb(bc.get("label"), BRAND_LABEL),
         "barcodes": [barcode],
         "barcode": barcode,   # legacy key for iOS 8 and earlier
         "eventTicket": ticket_style,
@@ -520,11 +542,14 @@ def build_pass_json(creds: AppleCreds, *, lang: str, order: dict, ticket: dict, 
     return out
 
 
-def build_pkpass(pass_json: dict, sign) -> bytes:
+def build_pkpass(pass_json: dict, sign, logo_png: bytes | None = None) -> bytes:
     """The .pkpass zip: pass.json, the images, manifest.json (SHA-1 of every other file) and `signature`, the
-    detached signature of manifest.json produced by `sign(manifest_bytes)`."""
+    detached signature of manifest.json produced by `sign(manifest_bytes)`. `logo_png`: the venue's logo (Brand plan),
+    used for logo.png and logo@2x.png (Wallet scales it into the logo area)."""
     files = {"pass.json": json.dumps(pass_json, ensure_ascii=False, separators=(",", ":")).encode("utf-8"),
              **pass_images()}
+    if logo_png:
+        files["logo.png"] = files["logo@2x.png"] = logo_png
     manifest = {name: hashlib.sha1(body, usedforsecurity=False).hexdigest() for name, body in files.items()}
     manifest_bytes = json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode("utf-8")
     files["manifest.json"] = manifest_bytes
@@ -551,7 +576,7 @@ def _localized(lang: str, value: str) -> dict:
 
 
 def build_google_payload(creds: GoogleCreds, *, lang: str, order: dict, ticket: dict, number: int, event: dict,
-                         venue: dict) -> dict:
+                         venue: dict, brand: dict | None = None) -> dict:
     """The `payload` of the 'Add to Google Wallet' JWT: one event ticket class and one object, both defined inline.
 
     The class and object schema (EventTicketClass / EventTicketObject) must be re-checked against Google's current
@@ -567,13 +592,19 @@ def build_google_payload(creds: GoogleCreds, *, lang: str, order: dict, ticket: 
         "eventName": _localized(lang, f"DEMO - {title}" if creds.demo else title),
         "hexBackgroundColor": GOOGLE_BG,
     }
+    bg = ((brand or {}).get("colours") or {}).get("bg")
+    if isinstance(bg, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", bg):   # the venue's colour (Brand plan)
+        cls["hexBackgroundColor"] = bg
     if clean(venue.get("name")):
         cls["venue"] = {"name": _localized(lang, clean(venue.get("name"), 100)),
                         "address": _localized(lang, ", ".join(clean(venue.get(k), 120) for k in ("address", "city")
                                                               if venue.get(k)) or clean(venue.get("name"), 100))}
     if start:
         cls["dateTime"] = {"start": venue_local(start).isoformat()}
-    if creds.logo_url:   # a public https image only; without one the pass simply has no logo
+    brand_logo = ((brand or {}).get("logo") or {}).get("url") or ""
+    if brand_logo.startswith("https://"):   # the venue's logo (Brand plan); Google fetches it, so https only
+        cls["logo"] = {"sourceUri": {"uri": brand_logo}}
+    elif creds.logo_url:   # a public https image only; without one the pass simply has no logo
         cls["logo"] = {"sourceUri": {"uri": creds.logo_url}}
     coords = venue_coords(venue)
     if coords:
@@ -772,6 +803,11 @@ class Wallet:
         self.limiter.check(req.ip)
         self.limiter.add(req.ip)
 
+    def _brand(self, order: dict, lang: str) -> dict | None:
+        """The venue's logo and colours while its Brand plan is active (ext_sites through App.brand_for), else None."""
+        brand_for = getattr(self.app, "brand_for", None)
+        return brand_for(order["event_id"], lang) if brand_for else None
+
     # ------------------------------------------------------------------ handlers
     def apple_pass(self, req, order_id: str, ticket_id: str) -> Response:
         creds, openssl = self.apple(), self.openssl()
@@ -781,10 +817,11 @@ class Wallet:
         order = self._paid_order(order_id)
         ticket, number = self._live_ticket(order, ticket_id)
         event, venue = self._event_venue(order)
+        brand = self._brand(order, req.lang)
         try:
             body = build_pkpass(build_pass_json(creds, lang=req.lang, order=order, ticket=ticket, number=number,
-                                                count=len(order["tickets"]), event=event, venue=venue),
-                                lambda manifest: sign_manifest(openssl, creds, manifest))
+                                                count=len(order["tickets"]), event=event, venue=venue, brand=brand),
+                                lambda manifest: sign_manifest(openssl, creds, manifest), logo_png=brand_logo_png(brand))
         except WalletError:
             raise ApiError(500, "wallet_failed", "wallet.failed") from None
         return Response(200, body, "application/vnd.apple.pkpass", [
@@ -801,7 +838,8 @@ class Wallet:
         event, venue = self._event_venue(order)
         try:
             jwt = build_google_jwt(openssl, creds, build_google_payload(creds, lang=req.lang, order=order, ticket=ticket,
-                                                                       number=number, event=event, venue=venue),
+                                                                       number=number, event=event, venue=venue,
+                                                                       brand=self._brand(order, req.lang)),
                                    origin=self.app.base_url, issued_at=int(self.app.engine.clock()))
         except WalletError:
             raise ApiError(500, "wallet_failed", "wallet.failed") from None

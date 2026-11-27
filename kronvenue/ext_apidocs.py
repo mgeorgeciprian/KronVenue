@@ -1180,7 +1180,8 @@ class Examples:
         out = {"id": self.EVENT_ID, "event_id": self.EVENT_ID, "title": self.TITLE, "starts_at": self.start,
                "price_bani": self.PRICE, "currency": "RON", "capacity": self.CAPACITY, "remaining": self.CAPACITY,
                "visibility": "public", "status": status,
-               "venue": {"name": "Club Demo", "address": "Str. Exemplu 1", "city": "Brasov"}, "require_phone": True}
+               "venue": {"name": "Club Demo", "address": "Str. Exemplu 1", "city": "Brasov"}, "require_phone": True,
+               "min_age": None}
         if quotes:
             out["quotes"] = [{"qty": q, "subtotal_bani": z.subtotal, "buyer_fee_bani": z.buyer_fee,
                               "total_bani": z.total}
@@ -1516,6 +1517,8 @@ def _base_schemas() -> dict:
         "venue": _ref("VenueSummary"),
         "require_phone": _t("boolean", "`true`: checkout needs the buyer's phone number (the default). A venue can turn "
                             "it off per event; then `phone` is optional."),
+        "min_age": _t(["integer", "null"], "The venue's age limit for this event: `16`, `18` or `null` (none). With a limit, "
+                      "checkout needs `age_confirmed: true` and the door scanner shows \"Check age\".", enum=[16, 18, None]),
     }
     owner_props = {
         "sold": _t("integer", "Paid tickets."),

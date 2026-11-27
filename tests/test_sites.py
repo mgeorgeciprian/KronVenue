@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from qa_support import ApiCase, call  # noqa: E402
-from kronvenue import api, ext_sites, i18n  # noqa: E402
+from kronvenue import api, ext_sites, i18n, whitelabel  # noqa: E402
 from kronvenue.engine import Engine  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -92,7 +92,14 @@ class SiteCase(ApiCase):
     def put(self, key, body=None, **kw):
         return self.req("PUT", "/api/venues/me/site", headers={"X-Venue-Key": key}, body=body or {}, **kw)
 
+    def grant_brand(self, key, months=12):
+        """Colours, custom domain and hiding the KronVenue mention need the Brand plan (tests/test_whitelabel.py tests
+        the plan itself); the sites made here have it, like a venue that bought it."""
+        whitelabel.grant(self.engine.db_path, self.engine.authenticate_venue(key), months,
+                         on=whitelabel.today(self.clock()))
+
     def make_site(self, key, slug="club-one", **fields):
+        self.grant_brand(key)
         r = self.put(key, dict({"slug": slug, "display_name": "Club One"}, **fields))
         self.assertEqual(r.status, 201, r.text)
         return r.json()
@@ -677,8 +684,10 @@ class Domains(SiteCase):
         self.assertIs(app.ext_sites.dns_lookup, ext_sites.no_network_dns_lookup)
         self.assertEqual(ext_sites.no_network_dns_lookup("_kronvenue-challenge.x.ro", "TXT"), [])
         # the whole flow with the default lookup, with every network entry point booby-trapped
-        key = call(app, "POST", "/api/venues", body={"owner_email": "x@example.ro"}).json()["api_key"]
+        made = call(app, "POST", "/api/venues", body={"owner_email": "x@example.ro"}).json()
+        key = made["api_key"]
         h = {"X-Venue-Key": key}
+        whitelabel.grant(fresh.db_path, made["venue_id"], 1, on=whitelabel.today(self.clock()))   # domains: Brand plan
         with mock.patch.object(socket, "socket", side_effect=AssertionError("network used")), \
                 mock.patch.object(socket, "getaddrinfo", side_effect=AssertionError("network used")), \
                 mock.patch.object(socket, "gethostbyname", side_effect=AssertionError("network used")):

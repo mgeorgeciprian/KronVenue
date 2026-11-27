@@ -259,7 +259,10 @@ class Redeem(StationCase):
         s = self.session("bar")
         ticket = self.req("GET", f"/api/orders/{oid}").json()["tickets"][0]["token"]
         real = self.pick(v, "perk", "bar")[0]["token"]
-        flipped = real[:-1] + ("A" if real[-1] != "A" else "B")
+        mid = len(real) // 2
+        flipped = real[:mid] + ("A" if real[mid] != "A" else "B") + real[mid + 1:]
+        alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+        spelled = real[:-1] + alphabet[alphabet.index(real[-1]) ^ 1]      # same bytes, other padding bits
         # a voucher of ANOTHER venue
         other_event = self._standard_event(self.other_key)
         item = self.make_item(h=self.oh)
@@ -267,7 +270,10 @@ class Redeem(StationCase):
         o2 = self.pay(self.buy(other_event, self.lines_for(b, item), email="x@example.ro"))
         theirs = self.req("GET", f"/api/orders/{o2['order_id']}/vouchers").json()["vouchers"]
         theirs_bar = self.pick(theirs, "perk", "bar")[0]["token"]
-        for name, token in (("a ticket token", ticket), ("a flipped last character", flipped), ("another venue's voucher", theirs_bar),
+        import base64
+        self.assertEqual(base64.urlsafe_b64decode(real + "="), base64.urlsafe_b64decode(spelled + "="), "same bytes underneath")
+        for name, token in (("a ticket token", ticket), ("a flipped character", flipped), ("the same bytes spelled another way", spelled),
+                            ("another venue's voucher", theirs_bar),
                             ("43 characters of nothing", "A" * 43), ("a random token", uuid.uuid4().hex + "x" * 11),
                             ("too short", "abc"), ("not url-safe", "!" * 43)):
             with self.subTest(name):

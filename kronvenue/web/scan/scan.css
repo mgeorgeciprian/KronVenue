@@ -120,6 +120,19 @@ video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cov
   font-size: clamp(1.1rem, 5vw, 1.6rem); font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
   padding: 4px 16px; border: 3px solid currentColor; border-radius: 999px;
 }
+/* "Check age: 16+/18+" (the event has an age limit): a boxed banner under the word, the same on the green and the amber screen */
+.result .result-age {
+  padding: 10px 22px; border: 4px solid #fff; border-radius: var(--radius); background: var(--charcoal); color: #fff;
+  font-size: clamp(1.8rem, 9vw, 3.2rem); font-weight: 900; line-height: 1.1; letter-spacing: -.01em;
+}
+.result .result-age[hidden] { display: none; }
+/* the ticket category (price cards): a bordered line ("Adult", "Copil (3-12 ani)"); a category that needs proof shows the boxed
+   "Check ID: Student" banner instead (.result-age.result-idcheck, the same style as the age banner) */
+.result .result-cat {
+  font-size: clamp(1.4rem, 7vw, 2.4rem); font-weight: 800; letter-spacing: .02em; text-transform: uppercase;
+  padding: 4px 18px; border: 3px solid currentColor; border-radius: var(--radius);
+}
+.result .result-cat[hidden] { display: none; }
 .result.accepted { background: var(--ok); }
 .result.duplicate { background: var(--warn); color: var(--on-warn); }
 .result.rejected { background: var(--bad); }

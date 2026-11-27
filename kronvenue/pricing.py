@@ -26,6 +26,11 @@ BIG_EVENT_MIN_CAPACITY = 150
 BUYER_FEE_BPS = 200
 BUYER_FEE_FIXED_BANI = 120
 
+# --- White-label Brand plan (venue colours, logo, custom domain) ---------------
+# The only place the price lives. Shown in the site settings (/site) as "per month, plus VAT if applicable" (the
+# platform's VAT status is not decided). Billing is not built: an operator turns the plan on with scripts/admin.py.
+BRAND_PLAN_MONTHLY_BANI = 100 * 100   # 100 RON per month
+
 
 @dataclass(frozen=True)
 class Band:
@@ -112,6 +117,30 @@ def commission_for_prices(sold_this_month: int, prices: Iterable[int]) -> int:
         c = max(_round_div(price * band.bps, 10_000), band.min_bani)
         total += min(c, price)
     return total
+
+
+FAMILY_MIN_SIZE = 1
+FAMILY_MAX_SIZE = 10    # a family or group pack is at most one order's worth of tickets
+
+
+def family_prices(sizes: Iterable[int], base_size: int, base_price: int, per_extra_person: int) -> list[tuple[int, int]]:
+    """The price table of a family or group pack from 'base price + price per extra person': `base_price` bani for
+    `base_size` people, plus `per_extra_person` bani for every person above `base_size` (and minus it for every person below).
+    `sizes` are the pack sizes on offer (distinct, 1 to 10); the result is [(size, price_bani)] in size order. Integer bani
+    only. A price that would be below zero is an error, not a silent zero. The venue may still change any row by hand."""
+    out = sorted(set(sizes))
+    for n in (*out, base_size):
+        if isinstance(n, bool) or not isinstance(n, int) or not FAMILY_MIN_SIZE <= n <= FAMILY_MAX_SIZE:
+            raise ValueError(f"a pack size must be a whole number from {FAMILY_MIN_SIZE} to {FAMILY_MAX_SIZE}")
+    for v in (base_price, per_extra_person):
+        if isinstance(v, bool) or not isinstance(v, int):
+            raise ValueError("prices are whole bani")
+    if base_price < 0 or not out:
+        raise ValueError("the base price cannot be negative and at least one size is needed")
+    table = [(n, base_price + (n - base_size) * per_extra_person) for n in out]
+    if any(price < 0 for _, price in table):
+        raise ValueError("a size would cost less than nothing: lower the extra-person price or raise the base price")
+    return table
 
 
 def flat_fee(event_capacity: int) -> int:

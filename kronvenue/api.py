@@ -270,6 +270,7 @@ class App:
         self.ticket_hooks: list = []  # extensions add callables (lang, order, event) -> dict for the ticket page (ext_wallet)
         self.event_media_hooks: list = []  # callables (req, event view) -> {'top','head','scripts'} for the event page (ext_posters)
         self.card_hooks: list = []  # callables (list of event views) that decorate the cards on the home page (ext_posters)
+        self.brand_hook = None  # ext_sites: (event id, lang) -> the venue's branding (active Brand plan) or None, see brand_for
         self.routes = self._routes()
         self._load_extensions()
 
@@ -278,7 +279,8 @@ class App:
     # Handlers have the same signature as the built-in ones: handler(req, *regex_groups) -> Response.
     # Extensions own their own tables (created lazily by the module) and call only documented Engine methods.
     EXTENSIONS = ("ext_seating", "ext_buyer", "ext_pos", "ext_sites", "ext_posters", "ext_apidocs", "ext_wallet", "ext_hall",
-                  "ext_bundles", "ext_stations")
+                  "ext_bundles", "ext_stations", "ext_directory", "ext_admin", "ext_prices", "ext_members",
+                  "ext_consent")  # ext_consent last: it wraps every checkout handler
 
     def _load_extensions(self) -> None:
         import importlib
@@ -446,6 +448,7 @@ class App:
                "remaining": ev["remaining"], "visibility": ev["visibility"], "status": ev["status"],
                "venue": self._venue_public(ev["venue_id"], vcache if vcache is not None else {})}
         out["require_phone"] = bool(ev.get("require_phone", True))  # does checkout ask the buyer for a phone number?
+        out["min_age"] = ev.get("min_age")  # the event's age limit (16, 18 or null); the door scanner shows "Check age" (kronvenue/age.py)
         if quotes:
             out["quotes"] = []
             for q in range(1, 11):
@@ -510,14 +513,15 @@ class App:
         """Write the confirmation email to the outbox folder as an .eml file. Never sends anything."""
         try:
             order = self.engine.get_order(order_id)
-            if order["status"] != "paid" or not order.get("tickets"):
+            if order["status"] != "paid" or not (order.get("tickets") or order.get("lines")):  # a food pre-order has no ticket
                 return
             path = self.outbox / f"order-{order['id']}.eml"
             if path.exists():
                 return
             lang = lang or self._order_lang.get(order["id"]) or i18n.DEFAULT
             event = self.event_for_order(order["event_id"])
-            subject, text, htm = pages.render_email(lang, order, event, self.base_url)
+            subject, text, htm = pages.render_email(lang, order, event, self.base_url,
+                                                    brand=self.brand_for(order["event_id"], lang))
             msg = EmailMessage()
             msg["From"] = "KronVenue <no-reply@kronvenue.invalid>"
             msg["To"] = order["buyer_email"]
@@ -649,12 +653,26 @@ class App:
             except Exception as e:  # a broken extension must never take the event page down
                 log.error("event page hook failed: %s", type(e).__name__)
                 continue
-            for k in ("top", "head", "bundles"):
+            for k in ("top", "head", "bundles", "consent"):  # consent: ext_consent's opt-in boxes under the buyer fields
                 if part.get(k):
                     merged[k] = merged.get(k, "") + part[k]
             if part.get("scripts"):
                 merged["scripts"] = (*merged.get("scripts", ()), *part["scripts"])
+        brand = self.brand_for(view["id"], req.lang)  # the venue's logo and colours (ext_sites, Brand plan)
+        if brand:
+            merged["brand"] = brand
         return merged or None
+
+    def brand_for(self, event_id: str, lang: str) -> dict | None:
+        """The venue's branding for the event page, checkout, ticket page, ticket email and Wallet pass of an event, or
+        None for the KronVenue look (no ext_sites, no site, or no active Brand plan). Never raises."""
+        if self.brand_hook is None:
+            return None
+        try:
+            return self.brand_hook(event_id, lang)
+        except Exception as e:  # branding must never take a buyer page, an email or a pass down
+            log.error("brand hook failed: %s", type(e).__name__)
+            return None
 
     def page_ticket(self, req, order_id):
         order = self.engine.get_order(order_id)
@@ -665,7 +683,8 @@ class App:
                 extras.append(hook(req.lang, order, event))
             except Exception as e:  # a broken extension must never take the ticket page down
                 log.error("ticket page hook failed: %s", type(e).__name__)
-        return self.page(req, pages.ticket_page(req.lang, order, event, extras=extras), private=True)
+        return self.page(req, pages.ticket_page(req.lang, order, event, extras=extras,
+                                                brand=self.brand_for(order["event_id"], req.lang)), private=True)
 
     def healthz(self, req):
         return json_response({"ok": True})

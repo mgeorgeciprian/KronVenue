@@ -42,6 +42,10 @@ def split_id(token: str) -> uuid.UUID | None:
         return None
     if len(raw) != 16 + MAC_LEN or len(token) != 43:
         return None
+    # The last of 43 characters carries 2 padding bits that decoding ignores, so 'AB...A' and 'AB...B' would decode to the
+    # same bytes. Only the canonical spelling is a voucher code: one voucher, one string.
+    if base64.urlsafe_b64encode(raw).rstrip(b"=").decode() != token:
+        return None
     return uuid.UUID(bytes=raw[:16])
 
 

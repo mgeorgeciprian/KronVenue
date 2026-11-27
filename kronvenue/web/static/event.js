@@ -21,7 +21,10 @@
   /* bundles.js (only on an event with bundles or add-ons) sets window.KV_BUNDLES; it is looked up when needed because it loads
      after this script. With bundles chosen the plain ticket count may be 0 and the server's quote prices the whole order. */
   function bundles() { var b = window.KV_BUNDLES; return b && b.active() ? b : null; }
-  function minQty() { var b = window.KV_BUNDLES; return b && b.tickets() > 0 ? 0 : 1; }
+  /* prices.js (only on an event with a price card) sets window.KV_PRICES: ticket categories and the member price; the server's
+     price quote then prices the order. Not active while bundles are chosen (a bundle's price wins). */
+  function prices() { var p = window.KV_PRICES; return p && p.active() ? p : null; }
+  function minQty() { var b = window.KV_BUNDLES; return b && b.canSkipTickets() ? 0 : 1; }   /* tickets in a bundle, or a food-only pre-order */
   function maxPlain() { var b = window.KV_BUNDLES; return Math.min(max, 10) - (b ? b.tickets() : 0); }
 
   function qty() {
@@ -33,11 +36,15 @@
   function isFree() {
     var b = bundles();
     if (b) return b.total() === 0;
+    var p = prices();
+    if (p) return p.total() === 0;
     var q = seatApi && seatApi.quote(); return seatApi ? !!q && q[2] === 0 : free;
   }
   function render() {
     var b = bundles();
     if (b) { b.render(qty()); return; }
+    var p = prices();
+    if (p) { p.render(qty()); return; }
     var n = seatApi ? qty() : Math.min(Math.max(qty(), 1), Math.min(max, 10));
     var q = seatApi ? seatApi.quote() : quotes[n - 1];
     if ($('sum-qty')) {
@@ -119,6 +126,15 @@
       if (dirty[id] || $(id + '-msg').textContent) { dirty[id] = true; checkField(id); }   /* once shown, an error goes away as soon as it is fixed */
     });
   });
+  /* marketing opt-ins (ext_consent, #consent): never ticked in advance, never needed to buy; SMS only with a valid phone */
+  var mkSms = $('mk-sms');
+  function syncSms() {
+    var raw = $('phone').value, ok = !!raw.trim() && (!V || V.phone(raw).ok);
+    mkSms.disabled = !ok;
+    if (!ok) mkSms.checked = false;
+    if ($('mk-sms-hint')) $('mk-sms-hint').hidden = ok;
+  }
+  if (mkSms) { ['input', 'change', 'blur'].forEach(function (n) { $('phone').addEventListener(n, syncSms); }); syncSms(); }
   if ($('email-suggest')) $('email-suggest').addEventListener('click', function () {
     var address = this.dataset.address;
     if (!address) return;
@@ -169,21 +185,30 @@
     FIELDS.forEach(function (id) { dirty[id] = true; checked[id] = checkField(id, true); if (!checked[id].ok && !firstBad) firstBad = id; });
     if (!okQty) { if (seatApi) seatApi.focus(); else $('qty').focus(); return; }
     if (firstBad) { $(firstBad).focus(); return; }
+    var ageApi = window.KV_AGE;   /* age.js: "I confirm that I am 18 or older", when the event or the chosen items need it */
+    if (ageApi && !ageApi.ok()) { ageApi.complain(); return; }
     var ack = $('ack');
     if (!isFree() && ack && !ack.checked) { $('ack-msg').textContent = t('js.v_ack'); $('ack-msg').className = 'msg bad'; ack.focus(); return; }
     var n = qty(), email = checked.email.value, who = checked.name.value, tel = checked.phone.value;
     var picked = seatApi ? seatApi.selected().sort() : null;
     /* a new key whenever anything the server compares on a replay changes: the same key with other details is refused */
-    var withLines = bundles();
+    var withLines = bundles(), withCats = prices();
     var sig = n + '|' + email.toLowerCase() + '|' + who + '|' + tel + (picked ? '|' + picked.join(',') : '')
-      + (withLines ? '|' + JSON.stringify(withLines.lines()) : '');
+      + (withLines ? '|' + JSON.stringify(withLines.lines()) : '') + (withCats ? '|' + withCats.sig() : '');
     if (!idem || sig !== idemFor) { idem = KV.randomId(); idemFor = sig; }
     busy = true; KV.busy($('buy-btn'), true);
     var body = { event_id: root.dataset.eventId, name: who, email: email, qty: n, idempotency_key: idem };
     if (tel) body.phone = tel;
     if (picked) body.seats = picked;
     if (withLines) body.lines = withLines.lines();   /* bundles and add-ons: the server prices and checks them again */
+    if (withCats) withCats.extend(body);             /* categories (one per ticket) and the member token */
     if (invite) body.invite_token = invite;
+    if (ageApi) ageApi.extend(body);   /* age_confirmed: true, only when it was needed and ticked */
+    var mkEmail = $('mk-email'), wantSms = !!mkSms && !mkSms.disabled && mkSms.checked;
+    if (mkEmail && (mkEmail.checked || wantSms)) {   /* only what was ticked, and which text version (and language) was shown */
+      body.marketing_email = mkEmail.checked; body.marketing_sms = wantSms;
+      body.consent_version = $('consent').dataset.version; body.consent_lang = $('consent').dataset.lang;
+    }
     api('/api/checkout', { method: 'POST', body: body }).then(function (r) {
       busy = false; KV.busy($('buy-btn'), false);
       if (!r.ok) {
@@ -197,6 +222,7 @@
         $('buy-err').textContent = KV.errMsg(r);
         if (seatApi && r.data && r.data.error === 'seat_taken') seatApi.refresh(); /* drop the seats someone else took */
         if (withLines && r.data && r.data.error === 'sold_out') withLines.refresh(); /* a size ran out: show the new stock */
+        if (withCats && r.data && r.data.error === 'member_token') withCats.memberFailed(); /* the member check ran out */
         return;
       }
       if (r.data.status === 'paid') { go(r.data.order_id); return; }
