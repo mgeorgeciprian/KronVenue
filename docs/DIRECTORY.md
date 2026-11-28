@@ -106,7 +106,9 @@ Try a source without writing anything: `python scripts/crawl.py --source "Rockst
 
 ### Linux VPS (cron)
 
-Keep the variables in a root-readable file, e.g. `/etc/kronvenue/env` (`KRONVENUE_DB=...` lines, `chmod 600`), and use
+On a server installed with the kit (`docs/DEPLOY.md`, step 10) these jobs are systemd timers you switch on:
+`systemctl enable --now kronvenue-crawl.timer kronvenue-articles-weekend.timer kronvenue-articles-month.timer`.
+Without the kit: keep the variables in a root-readable file, e.g. `/etc/kronvenue/env` (`KRONVENUE_DB=...` lines, `chmod 600`), and use
 the user that runs the app:
 
 ```cron

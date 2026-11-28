@@ -1,0 +1,20 @@
+[Unit]
+Description=KronVenue database backup (and off-site copy when configured)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# root, not the app's user: the backups hold every buyer's data and the Storage Box key must stay out of the web
+# process's reach (a compromised app must not be able to read or delete the off-site copies).
+User=root
+WorkingDirectory=/srv/kronvenue
+EnvironmentFile=/etc/kronvenue/env
+ExecStart=/bin/bash /srv/kronvenue/deploy/backup.sh
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+# The database folder stays writable only so SQLite can open its WAL index; backup.py opens the database read-only.
+ReadWritePaths=/var/lib/kronvenue /var/backups/kronvenue
+UMask=0077

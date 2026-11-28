@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# One KronVenue scheduled task, started by kronvenue-task@<name>.service (a timer in deploy/systemd starts it).
+# systemd has already loaded /etc/kronvenue/env and switched to the kronvenue user.
+set -euo pipefail
+cd /srv/kronvenue
+
+# (The backup has its own unit, kronvenue-backup.service, run as root.)
+case "${1:-}" in
+  webhooks)         exec /usr/bin/python3 scripts/deliver_webhooks.py ;;
+  notify)           exec /usr/bin/python3 scripts/notify.py ;;
+  crawl)            exec /usr/bin/python3 scripts/crawl.py ;;
+  articles-weekend) exec /usr/bin/python3 scripts/articles.py --template weekend ;;
+  articles-month)   exec /usr/bin/python3 scripts/articles.py --template concerts --template standup --template free ;;
+  partners-viator)  exec /usr/bin/python3 scripts/partners_sync.py --provider viator ;;
+  partners-daily)   exec /usr/bin/python3 scripts/partners_sync.py --provider tiqets --provider ticketmaster \
+                      --provider getyourguide --provider civitatis ;;
+  *) echo "run-task: unknown task '${1:-}'" >&2; exit 2 ;;
+esac

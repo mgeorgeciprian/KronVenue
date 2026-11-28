@@ -308,17 +308,20 @@ def verify_kronvenue(secret: str, header: str, raw_body: bytes, tolerance: int =
 
 (`kronvenue.admin_webhooks.verify` is the same function; `tests/test_admin.py` signs and verifies with both.)
 
-### The two cron jobs (set them up yourself; nothing is scheduled for you)
+### The two scheduled jobs
+
+On a server installed with the kit (`deploy/setup.sh`, `docs/DEPLOY.md`) both already run as systemd timers:
+`kronvenue-webhooks.timer` every minute and `kronvenue-notify.timer` at 06:05. Without the kit, the cron lines are:
 
 ```
 # every minute: send what is due
-* * * * *  cd /srv/kronvenue && set -a && . /etc/kronvenue/app.env && set +a && python3 scripts/deliver_webhooks.py
+* * * * *  cd /srv/kronvenue && set -a && . /etc/kronvenue/env && set +a && python3 scripts/deliver_webhooks.py
 # every morning: plan.expiring notices, missed venue events, old idempotency records
-5 6 * * *  cd /srv/kronvenue && set -a && . /etc/kronvenue/app.env && set +a && python3 scripts/notify.py
+5 6 * * *  cd /srv/kronvenue && set -a && . /etc/kronvenue/env && set +a && python3 scripts/notify.py
 ```
 
-`/etc/kronvenue/app.env` stands for wherever the app's environment (`KRONVENUE_DB`, `TICKET_MASTER_SECRET`) already
-lives; keep it readable by the app's user only, and never write the secret into the crontab itself.
+`/etc/kronvenue/env` is the app's environment file (`KRONVENUE_DB`, `TICKET_MASTER_SECRET`); keep it readable by the
+app's user only, and never write the secret into the crontab itself.
 
 ### What the delivery guards against (SSRF)
 

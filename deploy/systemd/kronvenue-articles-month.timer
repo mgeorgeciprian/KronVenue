@@ -1,0 +1,10 @@
+[Unit]
+Description=KronVenue monthly article drafts on the 20th and 25th (opt-in; drafts wait for an editor)
+
+[Timer]
+OnCalendar=*-*-20,25 06:50:00
+Persistent=true
+Unit=kronvenue-task@articles-month.service
+
+[Install]
+WantedBy=timers.target

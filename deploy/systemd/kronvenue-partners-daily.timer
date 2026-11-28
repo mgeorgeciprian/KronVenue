@@ -1,0 +1,10 @@
+[Unit]
+Description=KronVenue daily partner sync: Tiqets, Ticketmaster, GetYourGuide, Civitatis (opt-in)
+
+[Timer]
+OnCalendar=*-*-* 05:20:00
+Persistent=true
+Unit=kronvenue-task@partners-daily.service
+
+[Install]
+WantedBy=timers.target

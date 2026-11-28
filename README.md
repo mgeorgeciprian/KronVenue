@@ -27,6 +27,7 @@ The automated test suite passes (`python -m unittest discover -s tests`). `ARCHI
 | Header venue menu (`pages.venue_menu`, `common.js`) | Built; shown only while the tab holds a venue key (Dashboard, Settings, Site, Prices, Members, the hall designer hint, Scanner, POS, Station, Ghid Brașov); checked in a browser at 320, 375 and 1024 px, light and dark. Without a key the header is unchanged |
 | Double payment | A second paid webhook (new `psp_event_id`, another `psp_ref`) on a paid order is recorded once in `payment_exceptions` (`duplicate_payment`, `open`), shown on the dashboard and in `GET /api/admin/v1/payment-issues` (`usage:read`); a replay is still ignored |
 | Travel partners, affiliate (`kronvenue/partners/`, `/brasov/experiente`, `/go/<id>`, `/admin/partners`, `scripts/partners_sync.py`): Viator, Tiqets, Ticketmaster adapters, GetYourGuide and Civitatis links, disclosure next to every link, click counts without personal data | Built and tested offline against documented sample shapes; checked in a browser with fixture data. **Off until the owner signs up and sets the keys** (`docs/PARTNERS.md`: research, rules, steps); no partner API has been called yet |
+| Server kit (`deploy/`, guide in Romanian: `docs/DEPLOY.md`): Ubuntu 24.04 on Hetzner, Caddy with automatic HTTPS, gunicorn under systemd, SQLite in `/var/lib/kronvenue`, daily backup (`scripts/backup.py`) with an optional off-site copy to a Storage Box, timers for the scheduled scripts, firewall, `pilot` (test mode) or `production` | Built; the backup script, the health probe and the files' consistency are tested here and the shell scripts pass `bash -n`; **not yet run on a real server** |
 | Real payments (Netopia / PayU / Stripe) | **Not built**: provider not chosen, see `docs/payment-provider-quotes.md` |
 | Native iOS / Android scanner app | Not built (no mobile toolchain here); the web scanner installs to the home screen |
 
@@ -41,7 +42,8 @@ python -m unittest discover -s tests
 
 Pages: `/` home, `/start` wizard, `/e/<id>` event + checkout, `/t/<order>` tickets, `/dashboard` venue (paste the API key), `/hall/<event id>` hall designer,
 `/settings` merch, bundles and stations, `/site` venue page and brand, `/scan/` door scanner, `/station/` bar and merch-table redeem page, `/pos/` door POS, `/v/<slug>` venue site, `/developers` API docs. Add `?lang=en` or `?lang=ro`.
-Emails go to `kronvenue-outbox/`, never sent. Production: `gunicorn kronvenue.api:application` with `TICKET_MASTER_SECRET` set.
+Emails go to `kronvenue-outbox/`, never sent. Production: `gunicorn kronvenue.api:application` with `TICKET_MASTER_SECRET` set;
+on a server, follow `docs/DEPLOY.md` (`sudo bash deploy/setup.sh --domain example.ro --mode pilot`).
 
 ## Pricing rules (`kronvenue/pricing.py`)
 

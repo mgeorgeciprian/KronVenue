@@ -1,0 +1,18 @@
+[Unit]
+Description=KronVenue scheduled task: %i
+After=network-online.target kronvenue.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=kronvenue
+Group=kronvenue
+WorkingDirectory=/srv/kronvenue
+EnvironmentFile=/etc/kronvenue/env
+ExecStart=/bin/bash /srv/kronvenue/deploy/run-task %i
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/kronvenue
+UMask=0027

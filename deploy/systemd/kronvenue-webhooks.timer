@@ -1,0 +1,10 @@
+[Unit]
+Description=KronVenue admin webhooks delivery (to the CRM), every minute
+
+[Timer]
+OnCalendar=minutely
+AccuracySec=10s
+Unit=kronvenue-task@webhooks.service
+
+[Install]
+WantedBy=timers.target

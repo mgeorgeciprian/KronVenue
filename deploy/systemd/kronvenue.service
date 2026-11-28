@@ -1,0 +1,30 @@
+[Unit]
+Description=KronVenue web app (gunicorn)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kronvenue
+Group=kronvenue
+WorkingDirectory=/srv/kronvenue
+EnvironmentFile=/etc/kronvenue/env
+# One process with threads: rate limits and caches live in memory and must be shared by every request.
+ExecStart=/usr/bin/gunicorn --bind 127.0.0.1:8000 --workers 1 --worker-class gthread --threads 8 \
+    --timeout 30 --graceful-timeout 20 --forwarded-allow-ips 127.0.0.1 kronvenue.api:application
+Restart=always
+RestartSec=3
+# Hardening: the app may write only its data directory.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/kronvenue
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

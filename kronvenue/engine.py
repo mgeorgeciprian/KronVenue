@@ -149,6 +149,10 @@ class Engine:
             self._local.conn = conn
         return conn
 
+    def ping(self) -> bool:
+        """True when the database answers (used by GET /healthz for uptime monitoring)."""
+        return self._conn().execute("SELECT 1").fetchone()[0] == 1
+
     def close(self) -> None:
         conn = getattr(self._local, "conn", None)
         if conn is not None:

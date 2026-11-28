@@ -1,0 +1,10 @@
+[Unit]
+Description=KronVenue events guide crawler, hourly (opt-in, docs/DIRECTORY.md)
+
+[Timer]
+OnCalendar=*-*-* *:17:00
+Persistent=true
+Unit=kronvenue-task@crawl.service
+
+[Install]
+WantedBy=timers.target

@@ -276,8 +276,9 @@ python scripts/partners_sync.py --provider viator --find-destination Brasov
 ```
 
 Exit codes: 0 ok (a provider without its key is reported as `disabled`), 1 a provider failed, 2 bad arguments,
-3 another run holds the lock. **Nothing is scheduled.** Suggested cron (the same environment file as the crawler,
-see `docs/DIRECTORY.md`):
+3 another run holds the lock. **Nothing is scheduled** until you switch it on: on a server installed with the kit
+(`docs/DEPLOY.md`, step 10) that is `systemctl enable --now kronvenue-partners-viator.timer kronvenue-partners-daily.timer`.
+Without the kit, suggested cron (the same environment file as the crawler, see `docs/DIRECTORY.md`):
 
 ```cron
 # Viator's results may be cached for 1 hour: refresh at :05 and :35

@@ -687,7 +687,13 @@ class App:
                                                 brand=self.brand_for(order["event_id"], req.lang)), private=True)
 
     def healthz(self, req):
-        return json_response({"ok": True})
+        """Uptime probe: 200 when the app and its database answer, 503 otherwise (no detail is given out)."""
+        try:
+            ok = self.engine.ping()
+        except Exception as e:
+            log.error("healthz: database check failed: %s", type(e).__name__)
+            ok = False
+        return json_response({"ok": ok}, 200 if ok else 503)
 
     def robots(self, req):
         return Response(200, b"User-agent: *\nDisallow: /api/\nDisallow: /t/\nDisallow: /dashboard\nDisallow: /start\n")

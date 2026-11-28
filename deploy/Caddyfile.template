@@ -1,0 +1,27 @@
+# managed by KronVenue deploy/setup.sh
+# KronVenue behind Caddy: automatic HTTPS (Let's Encrypt), HTTP to HTTPS, compression.
+# deploy/setup.sh writes this to /etc/caddy/Caddyfile with the real domain, and keeps it (with your edits) when it runs
+# again for the same domain. No access log on purpose: some links carry invite tokens in the query string, and the app
+# never logs them either.
+
+__DOMAIN__ {
+	encode zstd gzip
+	request_body {
+		max_size 4MB
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+	# Pilot only, optional: ask for a password before anyone sees the site.
+	# Make the hash with:  caddy hash-password  then uncomment the three lines below and run: systemctl reload caddy
+	# (Ubuntu 24.04 ships Caddy 2.6, where the directive is spelled basicauth; newer Caddy also accepts basic_auth.)
+	# basicauth {
+	# 	pilot PASTE_THE_HASH_HERE
+	# }
+	reverse_proxy 127.0.0.1:8000
+}
+
+www.__DOMAIN__ {
+	redir https://__DOMAIN__{uri} permanent
+}

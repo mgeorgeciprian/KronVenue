@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Run a KronVenue script on the server as the app's user, with the app's settings loaded. Use it with sudo:
+#   sudo bash /srv/kronvenue/deploy/kv scripts/admin.py create-superuser --email you@example.com --yes
+#   sudo bash /srv/kronvenue/deploy/kv scripts/partners_sync.py --list
+set -euo pipefail
+if [ "$(id -u)" -ne 0 ]; then echo "run it with sudo" >&2; exit 2; fi
+if [ $# -lt 1 ]; then echo "usage: sudo bash deploy/kv scripts/<name>.py [arguments]" >&2; exit 2; fi
+cd /srv/kronvenue
+set -a
+# shellcheck disable=SC1091
+. /etc/kronvenue/env
+set +a
+exec runuser -u kronvenue -- /usr/bin/python3 "$@"

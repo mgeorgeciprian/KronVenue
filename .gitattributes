@@ -1,0 +1,3 @@
+# Server files must keep Unix line endings whatever the checkout machine is.
+*.sh text eol=lf
+deploy/** text eol=lf

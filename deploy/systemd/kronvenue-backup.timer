@@ -1,0 +1,11 @@
+[Unit]
+Description=KronVenue daily database backup (and off-site copy when configured)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=10min
+Persistent=true
+Unit=kronvenue-backup.service
+
+[Install]
+WantedBy=timers.target

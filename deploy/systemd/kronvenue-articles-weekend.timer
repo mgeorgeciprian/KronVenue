@@ -1,0 +1,10 @@
+[Unit]
+Description=KronVenue weekend article draft, Wednesday and Thursday (opt-in; drafts wait for an editor)
+
+[Timer]
+OnCalendar=Wed,Thu *-*-* 06:40:00
+Persistent=true
+Unit=kronvenue-task@articles-weekend.service
+
+[Install]
+WantedBy=timers.target

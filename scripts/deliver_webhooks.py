@@ -13,7 +13,7 @@ Needs TICKET_MASTER_SECRET exactly as the app has it (each endpoint's signing se
 --db defaults to $KRONVENUE_DB, else ./kronvenue.sqlite (must exist).
 Example crontab line of the app's user (the secret stays in the app's environment file, readable by that user only,
 never in the crontab itself):
-    * * * * *  cd /srv/kronvenue && set -a && . /etc/kronvenue/app.env && set +a && python3 scripts/deliver_webhooks.py
+    * * * * *  cd /srv/kronvenue && set -a && . /etc/kronvenue/env && set +a && python3 scripts/deliver_webhooks.py
 Exit codes: 0 done, 1 refused (missing database or secret), 2 bad arguments.
 """
 from __future__ import annotations

@@ -1,0 +1,238 @@
+# Instalarea KronVenue pe un server Hetzner
+
+Ghid pas cu pas pentru un server nou. Durează cam o oră, din care cel mai mult așteptarea DNS-ului.
+Kitul din `deploy/` face aproape tot: pachetele, utilizatorul aplicației, HTTPS automat, serviciul, sarcinile
+programate, backup-ul zilnic și firewall-ul.
+
+## Ce primești
+
+| Componentă | Ce face |
+| --- | --- |
+| Caddy | HTTPS automat (Let's Encrypt) pentru `domeniu.ro` și `www`, redirecționare de la HTTP |
+| gunicorn + `kronvenue.service` | aplicația, pornită automat și repornită dacă se oprește |
+| SQLite în `/var/lib/kronvenue` | baza de date, imaginile (`media/`) și emailurile salvate (`outbox/`) |
+| `kronvenue-backup.timer` | backup zilnic la 03:30, păstrat 14 zile în `/var/backups/kronvenue` (doar root îl poate citi), plus copie pe Storage Box când e configurată |
+| `kronvenue-webhooks.timer`, `kronvenue-notify.timer` | webhook-urile către CRM (în fiecare minut) și anunțurile zilnice |
+| ufw | doar porturile 22, 80 și 443 sunt deschise |
+| actualizări automate | pachetele de securitate Ubuntu se instalează singure |
+
+Aplicația folosește SQLite (`KRONVENUE_DB`). Migrările PostgreSQL din `migrations/` sunt pentru mai târziu: codul nu
+citește încă `DATABASE_URL`. La volumul de la lansare, SQLite cu backup zilnic e suficient.
+
+## Pilot sau producție
+
+- **pilot** (implicit): modul de test. Plățile sunt simulate, oricine poate marca o comandă ca plătită, emailurile nu
+  pleacă (rămân în `/var/lib/kronvenue/outbox`). E pentru demonstrații la localuri și pentru testarea scannerului pe
+  telefoane reale (camera merge doar pe HTTPS). **Nu vinde bilete reale în modul pilot.**
+- **production**: modul real. Evenimentele gratuite merg; plata cu cardul răspunde „plăți indisponibile” până când
+  conectăm procesatorul ales. Treci aici doar după ce plățile și emailul sunt legate (pasul 12).
+
+## Pasul 1. Serverul
+
+1. În [Hetzner Console](https://console.hetzner.com) creează un proiect, apoi un server:
+   - imagine **Ubuntu 24.04**;
+   - tip **CX33** (4 vCPU, 8 GB RAM) sau, pentru început, CX23;
+   - locație în UE: Falkenstein, Nuremberg sau Helsinki;
+   - **SSH key**: adaugă cheia ta publică (vezi mai jos). Fără ea, serverul pornește cu parolă.
+2. Notează adresa IPv4 a serverului.
+3. Dacă îi atașezi și un Firewall din Hetzner Console, permite porturile 22, 80 și 443 (pe server, kitul pornește
+   oricum firewall-ul ufw cu aceleași porturi).
+
+Cheia SSH pe Windows, în PowerShell (o singură dată):
+
+```powershell
+ssh-keygen -t ed25519
+```
+
+```powershell
+Get-Content $env:USERPROFILE\.ssh\id_ed25519.pub
+```
+
+Copiezi textul afișat în câmpul „SSH key” din Hetzner.
+
+## Pasul 2. Domeniul
+
+La firma de la care ai cumpărat domeniul, în zona DNS, adaugi:
+
+| Tip | Nume | Valoare |
+| --- | --- | --- |
+| A | `@` (domeniul simplu) | IPv4-ul serverului |
+| A | `www` | IPv4-ul serverului |
+
+Verifici, după câteva minute:
+
+```powershell
+nslookup kronvenue.ro
+```
+
+## Pasul 3. Codul pe server
+
+```powershell
+ssh root@IP_SERVER
+```
+
+Pe server:
+
+```bash
+apt-get -o DPkg::Lock::Timeout=300 update && apt-get -o DPkg::Lock::Timeout=300 install -y git
+git clone https://github.com/mgeorgeciprian/KronVenue /srv/kronvenue
+```
+
+Pe un server proaspăt pornit, Ubuntu își instalează singur actualizările în primele minute; opțiunea
+`DPkg::Lock::Timeout=300` așteaptă până termină, în loc să dea eroare.
+
+## Pasul 4. Instalarea
+
+```bash
+bash /srv/kronvenue/deploy/setup.sh --domain kronvenue.ro --mode pilot
+```
+
+Scriptul se poate rula din nou oricând: nu schimbă secretul, nu șterge date și nu schimbă modul (pilot sau producție)
+decât dacă îi dai `--mode`. Fișierul Caddy editat de tine (de exemplu parola de pilot) rămâne neatins cât timp
+domeniul e același. La final arată pașii următori.
+
+## Pasul 5. Verificarea
+
+- Deschide `https://kronvenue.ro`. Certificatul apare în cel mult câteva minute după ce DNS-ul arată spre server.
+- `https://kronvenue.ro/healthz` trebuie să răspundă `{"ok":true}`.
+- Pe telefon: creează un local și un eveniment, cumpără un bilet (în pilot, plata e simulată), deschide scannerul și
+  scanează biletul cu camera. Apoi pune telefonul în modul avion și scanează din nou: trebuie să meargă și fără internet.
+
+Comenzi utile pe server:
+
+```bash
+systemctl status kronvenue           # aplicația
+journalctl -u kronvenue -f           # jurnalul aplicației, în timp real
+systemctl list-timers 'kronvenue*'   # sarcinile programate și când rulează
+```
+
+## Pasul 6. Secretul principal
+
+```bash
+cat /etc/kronvenue/env
+```
+
+Copiază valoarea `TICKET_MASTER_SECRET` în managerul tău de parole. Toate codurile QR ale biletelor sunt semnate cu
+chei derivate din el: dacă îl pierzi sau îl schimbi, biletele deja vândute nu mai trec de scanner. Nu îl trimite pe
+chat sau pe email și nu îl pune în repository. Backup-urile nu îl conțin.
+
+## Pasul 7. Backup în alt loc (Storage Box)
+
+Backup-ul zilnic rămâne pe server în `/var/backups/kronvenue`. Ca să supraviețuiască unei probleme cu serverul,
+copiază-l pe un Hetzner Storage Box (BX11, 1 TB):
+
+1. Cumpără Storage Box-ul în Hetzner Console și, în setările lui, activează **SSH support** (poate dura câteva minute).
+   Numele de utilizator arată ca `u123456`, iar adresa ca `u123456.your-storagebox.de`.
+2. Pe server, ca root, o cheie doar pentru backup și instalarea ei pe Storage Box (cere o dată parola Storage
+   Box-ului). Cheia rămâne a lui root: aplicația nu o poate citi, deci nici nu poate șterge copiile de pe Storage Box.
+
+```bash
+ssh-keygen -t ed25519 -N "" -C kronvenue-backup -f /etc/kronvenue/backup_key
+cat /etc/kronvenue/backup_key.pub | ssh -p23 u123456@u123456.your-storagebox.de install-ssh-key
+ssh-keyscan -p 23 u123456.your-storagebox.de > /etc/kronvenue/backup_known_hosts
+ssh -p23 -i /etc/kronvenue/backup_key u123456@u123456.your-storagebox.de mkdir kronvenue
+chmod 600 /etc/kronvenue/backup_key
+```
+
+3. În `/etc/kronvenue/env` completezi:
+
+```
+KRONVENUE_BACKUP_TARGET=u123456@u123456.your-storagebox.de:kronvenue
+```
+
+4. Pornești un backup de probă și citești rezultatul:
+
+```bash
+systemctl start kronvenue-backup.service
+journalctl -u kronvenue-backup.service -n 20 --no-pager
+```
+
+Trebuie să vezi `backup ok` și `off-site copy ok`. Pentru și mai multă siguranță, poți folosi un sub-cont al
+Storage Box-ului, doar pentru KronVenue. Instrucțiunile Hetzner pentru chei:
+[Storage Box: Add SSH Keys](https://docs.hetzner.com/storage/storage-box/backup-space-ssh-keys/).
+
+## Pasul 8. Contul de superuser și CRM-ul
+
+Comenzile din `docs/ADMIN-API.md` se rulează pe server prin `deploy/kv`, care pornește scriptul ca utilizatorul
+aplicației, cu setările ei:
+
+```bash
+bash /srv/kronvenue/deploy/kv scripts/admin.py create-superuser --email adresa-ta@exemplu.ro --yes
+```
+
+Tokenul pentru Nova Kronsoft îl creezi la fel (`create-token`, vezi `docs/ADMIN-API.md`). Tokenul apare o singură
+dată: îl pui direct în setările CRM-ului, nu îl trimiți pe chat sau pe email.
+
+## Pasul 9. Monitorizarea
+
+Un serviciu gratuit de tip „uptime monitor” (de exemplu UptimeRobot) care verifică `https://kronvenue.ro/healthz` la
+5 minute și îți trimite email dacă nu răspunde. `/healthz` verifică și baza de date: răspunde 503 dacă ea nu merge.
+
+## Pasul 10. Funcții opționale
+
+Sunt instalate, dar oprite până le pornești:
+
+| Funcție | Înainte de pornire | Pornire |
+| --- | --- | --- |
+| Crawlerul ghidului (în fiecare oră) | `KRONVENUE_BOT_CONTACT` în `/etc/kronvenue/env`; sursele în `docs/DIRECTORY.md` | `systemctl enable --now kronvenue-crawl.timer` |
+| Articole (ciorne de aprobat) | crawlerul pornit | `systemctl enable --now kronvenue-articles-weekend.timer kronvenue-articles-month.timer` |
+| Viator, la 30 de minute | `VIATOR_API_KEY` și `VIATOR_DESTINATION_ID` (`docs/PARTNERS.md`) | `systemctl enable --now kronvenue-partners-viator.timer` |
+| Tiqets, Ticketmaster, GetYourGuide, Civitatis, zilnic | cheile lor (`docs/PARTNERS.md`) | `systemctl enable --now kronvenue-partners-daily.timer` |
+
+După ce schimbi `/etc/kronvenue/env`: `systemctl restart kronvenue`.
+
+## Pasul 11. Actualizarea la cea mai nouă versiune
+
+```bash
+bash /srv/kronvenue/deploy/update.sh
+```
+
+Face întâi un backup, apoi aduce codul de pe GitHub, repornește aplicația și verifică `/healthz`. Dacă ceva nu merge,
+afișează comanda de revenire la versiunea anterioară.
+
+## Pasul 12. Trecerea din pilot în producție
+
+Doar după ce procesatorul de plăți și furnizorul de email sunt conectați în cod:
+
+1. Decide dacă păstrezi datele din pilot. Comenzile de test rămân în baza de date. Pentru un început curat
+   (localurile și evenimentele din pilot se pierd odată cu ea):
+
+```bash
+systemctl stop kronvenue
+mv /var/lib/kronvenue/kronvenue.sqlite /var/lib/kronvenue/pilot.sqlite
+rm -f /var/lib/kronvenue/kronvenue.sqlite-wal /var/lib/kronvenue/kronvenue.sqlite-shm
+```
+
+2. `bash /srv/kronvenue/deploy/setup.sh --domain kronvenue.ro --mode production`
+3. Verifici o plată reală mică, cu un card propriu, înainte de primul eveniment.
+
+## Restaurarea dintr-un backup
+
+```bash
+systemctl stop kronvenue
+ls /var/backups/kronvenue
+gunzip -c /var/backups/kronvenue/kronvenue-AAAALLZZ-HHMMSS.sqlite.gz > /var/lib/kronvenue/kronvenue.sqlite
+rm -f /var/lib/kronvenue/kronvenue.sqlite-wal /var/lib/kronvenue/kronvenue.sqlite-shm
+chown kronvenue:kronvenue /var/lib/kronvenue/kronvenue.sqlite
+systemctl start kronvenue
+```
+
+Pe un server nou: pașii 1–4, apoi restaurarea, cu **același** `TICKET_MASTER_SECRET` pus în `/etc/kronvenue/env`
+înainte de `systemctl start kronvenue`. Imaginile se aduc înapoi din `kronvenue/media/` de pe Storage Box.
+
+## Ce nu face încă kitul
+
+- Plăți reale și trimiterea emailurilor: așteaptă alegerea procesatorului și a furnizorului de email.
+- Domenii proprii pentru site-urile white-label (`bilete.localul-meu.ro`): Caddy are nevoie de o verificare a
+  domeniului din aplicație, care nu e construită (verificarea DNS e încă un stub).
+- Biletele în Apple Wallet și Google Wallet: certificatele se pun pe server conform `docs/WALLET.md`.
+- PostgreSQL: vezi mai sus.
+
+## Costuri (fără TVA, prețuri de pe hetzner.com la 27 noiembrie 2026)
+
+| Ce | Preț |
+| --- | --- |
+| Server CX33 | 8,99 EUR pe lună, plus 20% dacă activezi backup-urile Hetzner ale serverului |
+| Storage Box BX11 (1 TB) | 3,20 EUR pe lună |
+
+Hetzner a anunțat schimbări de preț în 2026: verifică prețul la comandă.

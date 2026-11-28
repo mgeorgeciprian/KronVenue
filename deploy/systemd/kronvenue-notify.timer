@@ -1,0 +1,10 @@
+[Unit]
+Description=KronVenue daily notices (Brand plan expiring)
+
+[Timer]
+OnCalendar=*-*-* 06:05:00
+Persistent=true
+Unit=kronvenue-task@notify.service
+
+[Install]
+WantedBy=timers.target
