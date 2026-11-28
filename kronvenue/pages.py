@@ -633,7 +633,7 @@ def doorcode_page(lang: str, event_id: str) -> str:
     return layout(lang, tr(lang, "door.h"), body, scripts=("doorcode.js",), noindex=True, page="door")
 
 
-# --------------------------------------------------------------------------- email (never sent)
+# --------------------------------------------------------------------------- email (written to the outbox; kronvenue/mailer.py sends it)
 
 def render_email(lang: str, order: dict, event: dict | None, base_url: str,
                  brand: dict | None = None) -> tuple[str, str, str]:

@@ -113,8 +113,11 @@ for _ in $(seq 1 20); do
   sleep 1
 done
 health || die "the app does not answer: journalctl -u kronvenue -n 50"
+# The mail sender: it stops at once by itself while SMTP is not set (docs/DEPLOY.md, step 8).
+systemctl enable kronvenue-mail.service >/dev/null
+systemctl restart kronvenue-mail.service || echo "warning: the mail sender did not start: journalctl -u kronvenue-mail -n 20"
 
-say "Timers (backup, CRM webhooks, daily notices; the optional ones stay off, docs/DEPLOY.md step 10)"
+say "Timers (backup, CRM webhooks, daily notices; the optional ones stay off, docs/DEPLOY.md step 11)"
 systemctl enable --now kronvenue-backup.timer kronvenue-webhooks.timer kronvenue-notify.timer
 
 say "Firewall"
@@ -150,4 +153,5 @@ Next (docs/DEPLOY.md):
   - copy TICKET_MASTER_SECRET to your password manager:  sudo cat $ENVF
   - create your superuser:  sudo bash $APP/deploy/kv scripts/admin.py create-superuser --email YOU --yes
   - off-site backups to a Storage Box: step 7 of the guide
+  - e-mail over SMTP (tickets, confirmations): step 8 of the guide
 EOF

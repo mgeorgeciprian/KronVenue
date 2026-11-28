@@ -194,6 +194,22 @@ class KitFiles(unittest.TestCase):
         self.assertNotRegex(live, r"(?m)^\s*log\b", "no access log: invite tokens travel in query strings")
         self.assertNotRegex(live, r"(?m)^\s*basicauth\b", "the pilot password stays optional")
 
+    def test_mail_sender_service(self):
+        unit = read(SYSTEMD / "kronvenue-mail.service")
+        self.assertIn("User=kronvenue", unit)
+        self.assertIn("ExecStart=/usr/bin/python3 scripts/send_mail.py --watch", unit)
+        self.assertTrue((ROOT / "scripts" / "send_mail.py").is_file())
+        self.assertIn("Restart=on-failure", unit)
+        self.assertIn("RestartPreventExitStatus=2", unit)   # wrong settings: no restart loop
+        self.assertIn("ReadWritePaths=/var/lib/kronvenue", unit)
+        for name in ("setup.sh", "update.sh"):
+            self.assertIn("systemctl restart kronvenue-mail.service", read(DEPLOY / name), name)
+        env = read(DEPLOY / "env.template")
+        for key in ("KRONVENUE_SMTP_HOST=", "KRONVENUE_SMTP_PORT=587", "KRONVENUE_SMTP_TLS=starttls",
+                    "KRONVENUE_SMTP_USER=", "KRONVENUE_SMTP_PASSWORD=", "KRONVENUE_MAIL_FROM="):
+            self.assertIn(key, env)
+        self.assertIn("kronvenue-mail", read(ROOT / "docs" / "DEPLOY.md"))
+
     def test_env_template_holds_placeholders_not_secrets(self):
         env = read(DEPLOY / "env.template")
         self.assertIn("TICKET_MASTER_SECRET=__SECRET__", env)

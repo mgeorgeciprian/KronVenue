@@ -285,7 +285,8 @@ class Members:
                                             "sent_to": members.mask_email(email)}))
 
     def _write_code(self, ev, m, cid: str, code: str, lang: str) -> None:
-        """The code e-mail, written to the outbox like every other e-mail (never sent from this build)."""
+        """The code e-mail, written to the outbox like every other e-mail (the mail sender delivers it when SMTP is
+        configured)."""
         try:
             venue = self.engine.get_venue(ev["venue_id"]).get("name") or "KronVenue"
             msg = EmailMessage()

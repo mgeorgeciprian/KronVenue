@@ -12,6 +12,7 @@ programate, backup-ul zilnic și firewall-ul.
 | gunicorn + `kronvenue.service` | aplicația, pornită automat și repornită dacă se oprește |
 | SQLite în `/var/lib/kronvenue` | baza de date, imaginile (`media/`) și emailurile salvate (`outbox/`) |
 | `kronvenue-backup.timer` | backup zilnic la 03:30, păstrat 14 zile în `/var/backups/kronvenue` (doar root îl poate citi), plus copie pe Storage Box când e configurată |
+| `kronvenue-mail.service` | trimite prin SMTP emailurile din `outbox/` (bilete, confirmări, coduri), după ce configurezi furnizorul (pasul 8) |
 | `kronvenue-webhooks.timer`, `kronvenue-notify.timer` | webhook-urile către CRM (în fiecare minut) și anunțurile zilnice |
 | ufw | doar porturile 22, 80 și 443 sunt deschise |
 | actualizări automate | pachetele de securitate Ubuntu se instalează singure |
@@ -21,11 +22,12 @@ citește încă `DATABASE_URL`. La volumul de la lansare, SQLite cu backup zilni
 
 ## Pilot sau producție
 
-- **pilot** (implicit): modul de test. Plățile sunt simulate, oricine poate marca o comandă ca plătită, emailurile nu
-  pleacă (rămân în `/var/lib/kronvenue/outbox`). E pentru demonstrații la localuri și pentru testarea scannerului pe
-  telefoane reale (camera merge doar pe HTTPS). **Nu vinde bilete reale în modul pilot.**
+- **pilot** (implicit): modul de test. Plățile sunt simulate și oricine poate marca o comandă ca plătită. Emailurile
+  pleacă doar dacă ai configurat SMTP (pasul 8); altfel rămân în `/var/lib/kronvenue/outbox`. E pentru demonstrații la
+  localuri și pentru testarea scannerului pe telefoane reale (camera merge doar pe HTTPS). **Nu vinde bilete reale în
+  modul pilot.**
 - **production**: modul real. Evenimentele gratuite merg; plata cu cardul răspunde „plăți indisponibile” până când
-  conectăm procesatorul ales. Treci aici doar după ce plățile și emailul sunt legate (pasul 12).
+  conectăm procesatorul ales. Treci aici doar după ce plățile sunt legate și emailurile pleacă (pasul 13).
 
 ## Pasul 1. Serverul
 
@@ -151,7 +153,45 @@ Trebuie să vezi `backup ok` și `off-site copy ok`. Pentru și mai multă sigur
 Storage Box-ului, doar pentru KronVenue. Instrucțiunile Hetzner pentru chei:
 [Storage Box: Add SSH Keys](https://docs.hetzner.com/storage/storage-box/backup-space-ssh-keys/).
 
-## Pasul 8. Contul de superuser și CRM-ul
+## Pasul 8. Emailurile (biletele, confirmările, codurile)
+
+Fără acest pas, emailurile rămân pe server, în `/var/lib/kronvenue/outbox`, iar cumpărătorul își vede biletele doar
+pe pagina comenzii. Aplicația nu trimite nimic direct: serviciul `kronvenue-mail` ia emailurile din dosar și le trimite
+prin furnizorul tău. Un email care nu pleacă se reîncearcă (de până la 10 ori, tot mai rar), apoi ajunge în
+`outbox/failed/`. Emailurile trimise stau 30 de zile în `outbox/sent/`, apoi se șterg.
+
+1. Alege un furnizor cu SMTP și cu date în UE, de exemplu Brevo (servere în Franța) sau Amazon SES în regiunea
+   Frankfurt; Postmark merge și el.
+2. La furnizor, verifică domeniul: adaugă în DNS înregistrările SPF, DKIM și DMARC pe care ți le dă. Fără ele,
+   emailurile ajung în spam.
+3. Creează credențialele SMTP. Furnizorul îți dă serverul, portul, utilizatorul și parola (de exemplu, la Brevo
+   serverul e `smtp-relay.brevo.com`, portul 587; verifică în contul tău).
+4. În `/etc/kronvenue/env` completezi (o parolă cu caractere speciale se pune între apostrofuri: `'...'`):
+
+```
+KRONVENUE_SMTP_HOST=smtp-relay.brevo.com
+KRONVENUE_SMTP_PORT=587
+KRONVENUE_SMTP_TLS=starttls
+KRONVENUE_SMTP_USER=utilizatorul-de-la-furnizor
+KRONVENUE_SMTP_PASSWORD='parola-de-la-furnizor'
+KRONVENUE_MAIL_FROM=bilete@kronvenue.ro
+KRONVENUE_MAIL_REPLY_TO=contact@kronvenue.ro
+```
+
+5. Verifici legătura, fără să trimiți nimic, apoi pornești serviciul:
+
+```bash
+bash /srv/kronvenue/deploy/kv scripts/send_mail.py --check
+systemctl restart kronvenue-mail
+journalctl -u kronvenue-mail -n 20 --no-pager
+```
+
+6. Ia un bilet la un eveniment gratuit cu adresa ta: emailul trebuie să sosească în câteva secunde.
+
+Conexiunea e mereu criptată (STARTTLS pe portul 587 sau SSL pe 465) și certificatul serverului e verificat. Parola nu
+apare în jurnale, iar jurnalele numesc fișierele, nu adresele cumpărătorilor.
+
+## Pasul 9. Contul de superuser și CRM-ul
 
 Comenzile din `docs/ADMIN-API.md` se rulează pe server prin `deploy/kv`, care pornește scriptul ca utilizatorul
 aplicației, cu setările ei:
@@ -163,12 +203,12 @@ bash /srv/kronvenue/deploy/kv scripts/admin.py create-superuser --email adresa-t
 Tokenul pentru Nova Kronsoft îl creezi la fel (`create-token`, vezi `docs/ADMIN-API.md`). Tokenul apare o singură
 dată: îl pui direct în setările CRM-ului, nu îl trimiți pe chat sau pe email.
 
-## Pasul 9. Monitorizarea
+## Pasul 10. Monitorizarea
 
 Un serviciu gratuit de tip „uptime monitor” (de exemplu UptimeRobot) care verifică `https://kronvenue.ro/healthz` la
 5 minute și îți trimite email dacă nu răspunde. `/healthz` verifică și baza de date: răspunde 503 dacă ea nu merge.
 
-## Pasul 10. Funcții opționale
+## Pasul 11. Funcții opționale
 
 Sunt instalate, dar oprite până le pornești:
 
@@ -181,7 +221,7 @@ Sunt instalate, dar oprite până le pornești:
 
 După ce schimbi `/etc/kronvenue/env`: `systemctl restart kronvenue`.
 
-## Pasul 11. Actualizarea la cea mai nouă versiune
+## Pasul 12. Actualizarea la cea mai nouă versiune
 
 ```bash
 bash /srv/kronvenue/deploy/update.sh
@@ -190,9 +230,9 @@ bash /srv/kronvenue/deploy/update.sh
 Face întâi un backup, apoi aduce codul de pe GitHub, repornește aplicația și verifică `/healthz`. Dacă ceva nu merge,
 afișează comanda de revenire la versiunea anterioară.
 
-## Pasul 12. Trecerea din pilot în producție
+## Pasul 13. Trecerea din pilot în producție
 
-Doar după ce procesatorul de plăți și furnizorul de email sunt conectați în cod:
+Doar după ce procesatorul de plăți e conectat în cod și emailurile pleacă (pasul 8):
 
 1. Decide dacă păstrezi datele din pilot. Comenzile de test rămân în baza de date. Pentru un început curat
    (localurile și evenimentele din pilot se pierd odată cu ea):
@@ -222,7 +262,8 @@ Pe un server nou: pașii 1–4, apoi restaurarea, cu **același** `TICKET_MASTER
 
 ## Ce nu face încă kitul
 
-- Plăți reale și trimiterea emailurilor: așteaptă alegerea procesatorului și a furnizorului de email.
+- Plăți reale: așteaptă alegerea procesatorului.
+- SMS-uri: așteaptă alegerea furnizorului de SMS.
 - Domenii proprii pentru site-urile white-label (`bilete.localul-meu.ro`): Caddy are nevoie de o verificare a
   domeniului din aplicație, care nu e construită (verificarea DNS e încă un stub).
 - Biletele în Apple Wallet și Google Wallet: certificatele se pun pe server conform `docs/WALLET.md`.

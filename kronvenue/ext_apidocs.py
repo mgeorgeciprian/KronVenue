@@ -387,8 +387,8 @@ _EN = {
     "docs.tk_p3": "A token is a bearer secret: whoever shows it first at the door gets in. You cannot check it "
                   "without the server or the event key, so do not validate the format yourself; scan it with the "
                   "scanner calls.",
-    "docs.tk_p4": "The buyer also gets a confirmation email with the link and the text codes (in test mode it is "
-                  "written to a folder and never sent).",
+    "docs.tk_p4": "The buyer also gets a confirmation email with the link and the text codes (written to the server's "
+                  "outbox folder, and sent only when the server has an SMTP provider configured).",
     # --- webhooks
     "docs.wh_p1": "Payment webhooks are inbound only: your payment provider calls `POST /api/webhooks/payments` when "
                   "a payment succeeds. You normally do not call this endpoint, you configure its URL at the "
@@ -505,7 +505,8 @@ _EN = {
                    "random secret is used and only the test-payments shortcut works.",
     "docs.sb_li3": "Payout: any text is accepted as `account_ref`. A live server requires a valid IBAN.",
     "docs.sb_li4": "Checkout answers carry `payment.test_mode` true and `payment.test_complete_path`.",
-    "docs.sb_li5": "Emails are saved as `.eml` files in the server's outbox folder and never sent.",
+    "docs.sb_li5": "Emails are saved as `.eml` files in the server's outbox folder; they are sent only if the server "
+                   "has SMTP configured.",
     "docs.sb_li6": "`python run_dev.py --reset` creates a demo venue and prints its API key once. Do not put real "
                    "customer data on a test server.",
     # --- security
@@ -901,8 +902,8 @@ _RO = {
     "docs.tk_p3": "Tokenul este un secret la purtător: cine îl arată primul la ușă intră. Nu îl poți verifica fără "
                   "server sau fără cheia evenimentului, deci nu valida singur formatul; scanează-l cu apelurile de "
                   "scaner.",
-    "docs.tk_p4": "Cumpărătorul primește și un email de confirmare cu linkul și codurile text (în mod test se scrie "
-                  "într-un dosar și nu se trimite niciodată).",
+    "docs.tk_p4": "Cumpărătorul primește și un email de confirmare cu linkul și codurile text (se scrie în dosarul de "
+                  "ieșire al serverului și se trimite doar dacă serverul are configurat un furnizor SMTP).",
     "docs.wh_p1": "Webhook-urile de plată sunt doar de intrare: furnizorul tău de plăți apelează "
                   "`POST /api/webhooks/payments` când o plată reușește. De obicei nu apelezi tu acest endpoint, ci "
                   "îi configurezi adresa la furnizor. KronVenue nu trimite webhook-uri către sistemele tale. În "
@@ -1022,8 +1023,8 @@ _RO = {
                    "Dacă nu este setat, se folosește un secret aleator și merge doar scurtătura test-payments.",
     "docs.sb_li3": "Încasări: orice text se acceptă ca `account_ref`. Un server real cere un IBAN valid.",
     "docs.sb_li4": "Răspunsurile plății conțin `payment.test_mode` true și `payment.test_complete_path`.",
-    "docs.sb_li5": "Emailurile se salvează ca fișiere `.eml` în dosarul de ieșire al serverului și nu se trimit "
-                   "niciodată.",
+    "docs.sb_li5": "Emailurile se salvează ca fișiere `.eml` în dosarul de ieșire al serverului; se trimit doar dacă "
+                   "serverul are SMTP configurat.",
     "docs.sb_li6": "`python run_dev.py --reset` creează o locație demo și afișează o singură dată cheia ei API. Nu "
                    "pune date reale ale clienților pe un server de test.",
     "docs.se_li1": "Ține `X-Venue-Key` doar pe serverul tău. Nu o pune niciodată într-o pagină web, aplicație "
@@ -2530,8 +2531,8 @@ def _extra_operations(app, ex: Examples, d: dict, extra: set) -> None:
              "400": bad, "404": notfound, "413": big, "415": media, "429": limited})
     if "startMemberCheck" in extra:
         d["startMemberCheck"] = (
-            "Step 1 of the member check: the buyer's card number and e-mail. A 6-digit code goes to that e-mail (in "
-            "this build: written to the server's outbox, never sent) when the pair belongs to an active member. The "
+            "Step 1 of the member check: the buyer's card number and e-mail. A 6-digit code goes to that e-mail "
+            "(written to the server's outbox and sent when SMTP is configured) when the pair belongs to an active member. The "
             "answer is the same whether or not it matched, so nobody can find out who is a member. "
             "`409 not_active` when the venue has no programme. Rate limited per IP address and per card.",
             [event_id, *invite], _body("MemberStartRequest", {"card_number": "KV-000123", "email": "buyer@example.com"}),

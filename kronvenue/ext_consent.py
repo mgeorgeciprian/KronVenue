@@ -10,8 +10,8 @@ Plugged in by kronvenue.api (`App.EXTENSIONS`). Rules followed (GDPR art. 4(11),
 - One ACTIVE consent per (venue, channel, contact), enforced by a partial unique index: ticking again refreshes it. A
   withdrawal is final for that row; only a new tick at a later checkout creates a new consent.
 - Email double opt-in (per venue `email_double_opt_in`, default ON): the email consent stays pending until the buyer opens
-  the link in a confirmation email (written to the outbox folder like the ticket emails, never sent: there is no email
-  provider yet) and confirms. Only confirmed consents are in the audience. SMS consent is recorded as given at checkout; a
+  the link in a confirmation email (written to the outbox folder like the ticket emails and delivered by the mail sender,
+  kronvenue/mailer.py, when SMTP is configured) and confirms. Only confirmed consents are in the audience. SMS consent is recorded as given at checkout; a
   confirmation SMS needs an SMS provider, which does not exist yet.
 - Withdrawal: GET (a page with one button) / POST (does it) /unsubscribe/<token>. No login, idempotent, tokens never
   expire, the page names the venue and the channel; a mail client's RFC 8058 one-click POST works too. The ticket page
@@ -136,7 +136,7 @@ _RO = {
     "consent.confirm_gone": "Această abonare a fost anulată, deci nu mai e nimic de confirmat.",
     "consent.confirm_expired": "Linkul de confirmare a expirat (este valabil {days} de zile). Bifează din nou căsuța la "
                                "următoarea cumpărare.",
-    # the confirmation email (plain text, never sent: written to the outbox)
+    # the confirmation email (plain text, written to the outbox; the mail sender delivers it when SMTP is configured)
     "consent.mail_from": "{venue} prin KronVenue",
     "consent.mail_subject": "Confirmă abonarea la noutățile de la {venue}",
     "consent.mail_body": "Bună,\n\nAi cerut să primești pe email noutăți și oferte de la {venue}. Confirmă aici:\n{url}\n\n"
@@ -693,7 +693,8 @@ class Consents:
         return "subscribed" if confirmed else "pending_confirmation"
 
     def write_confirmation_email(self, consent_id: str) -> None:
-        """The double opt-in email, written to the outbox folder (never sent). Overwrites an older one of the consent."""
+        """The double opt-in email, written to the outbox folder (the mail sender delivers it). Overwrites an older one of
+        the consent that is still waiting."""
         try:
             row = self.conn().execute("SELECT * FROM marketing_consents WHERE id = ?", (consent_id,)).fetchone()
             if row is None or row["channel"] != "email":

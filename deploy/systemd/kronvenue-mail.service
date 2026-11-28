@@ -1,0 +1,31 @@
+[Unit]
+Description=KronVenue mail sender (delivers the outbox over SMTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=kronvenue
+Group=kronvenue
+WorkingDirectory=/srv/kronvenue
+EnvironmentFile=/etc/kronvenue/env
+Environment=PYTHONUNBUFFERED=1
+# Exits 0 at once while KRONVENUE_SMTP_HOST is empty (e-mails then stay in the outbox): set SMTP, then restart it.
+ExecStart=/usr/bin/python3 scripts/send_mail.py --watch
+Restart=on-failure
+RestartSec=30
+# Exit code 2 = wrong settings: do not loop, fix /etc/kronvenue/env and restart.
+RestartPreventExitStatus=2
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/kronvenue
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0027
+
+[Install]
+WantedBy=multi-user.target

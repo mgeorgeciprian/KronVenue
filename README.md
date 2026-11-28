@@ -28,6 +28,7 @@ The automated test suite passes (`python -m unittest discover -s tests`). `ARCHI
 | Double payment | A second paid webhook (new `psp_event_id`, another `psp_ref`) on a paid order is recorded once in `payment_exceptions` (`duplicate_payment`, `open`), shown on the dashboard and in `GET /api/admin/v1/payment-issues` (`usage:read`); a replay is still ignored |
 | Travel partners, affiliate (`kronvenue/partners/`, `/brasov/experiente`, `/go/<id>`, `/admin/partners`, `scripts/partners_sync.py`): Viator, Tiqets, Ticketmaster adapters, GetYourGuide and Civitatis links, disclosure next to every link, click counts without personal data | Built and tested offline against documented sample shapes; checked in a browser with fixture data. **Off until the owner signs up and sets the keys** (`docs/PARTNERS.md`: research, rules, steps); no partner API has been called yet |
 | Server kit (`deploy/`, guide in Romanian: `docs/DEPLOY.md`): Ubuntu 24.04 on Hetzner, Caddy with automatic HTTPS, gunicorn under systemd, SQLite in `/var/lib/kronvenue`, daily backup (`scripts/backup.py`) with an optional off-site copy to a Storage Box, timers for the scheduled scripts, firewall, `pilot` (test mode) or `production` | Built; the backup script, the health probe and the files' consistency are tested here and the shell scripts pass `bash -n`; **not yet run on a real server** |
+| E-mail over SMTP (`kronvenue/mailer.py`, `scripts/send_mail.py`, the `kronvenue-mail` service): the app writes every e-mail to the outbox folder, a separate sender delivers it through any SMTP provider (TLS required and verified), retries with backoff, keeps sent mail 30 days | Built and tested against a local test SMTP server; **no real provider tried yet** (`docs/DEPLOY.md`, step 8). Without `KRONVENUE_SMTP_HOST` nothing is sent, as before |
 | Real payments (Netopia / PayU / Stripe) | **Not built**: provider not chosen, see `docs/payment-provider-quotes.md` |
 | Native iOS / Android scanner app | Not built (no mobile toolchain here); the web scanner installs to the home screen |
 
@@ -42,7 +43,7 @@ python -m unittest discover -s tests
 
 Pages: `/` home, `/start` wizard, `/e/<id>` event + checkout, `/t/<order>` tickets, `/dashboard` venue (paste the API key), `/hall/<event id>` hall designer,
 `/settings` merch, bundles and stations, `/site` venue page and brand, `/scan/` door scanner, `/station/` bar and merch-table redeem page, `/pos/` door POS, `/v/<slug>` venue site, `/developers` API docs. Add `?lang=en` or `?lang=ro`.
-Emails go to `kronvenue-outbox/`, never sent. Production: `gunicorn kronvenue.api:application` with `TICKET_MASTER_SECRET` set;
+Emails go to `kronvenue-outbox/` (sent only by `scripts/send_mail.py` when SMTP is set; never by the dev server). Production: `gunicorn kronvenue.api:application` with `TICKET_MASTER_SECRET` set;
 on a server, follow `docs/DEPLOY.md` (`sudo bash deploy/setup.sh --domain example.ro --mode pilot`).
 
 ## Pricing rules (`kronvenue/pricing.py`)

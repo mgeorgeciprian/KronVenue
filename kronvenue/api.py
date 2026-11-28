@@ -11,7 +11,8 @@ Environment (secrets only from here, never hard-coded):
   KRONVENUE_DB           SQLite path (default ./kronvenue.sqlite)
   KRONVENUE_ENV          'test' enables /api/test-payments and the fake payment provider
   KRONVENUE_BASE_URL     absolute site URL used in emails (default http://127.0.0.1:8000)
-  KRONVENUE_OUTBOX       folder for saved emails (default ./kronvenue-outbox); nothing is ever sent
+  KRONVENUE_OUTBOX       folder for saved emails (default ./kronvenue-outbox); the app never sends them itself,
+                         scripts/send_mail.py delivers them over SMTP when KRONVENUE_SMTP_HOST is set (mailer.py)
   KRONVENUE_MEDIA_DIR    folder for event images (default ./kronvenue-media), see ext_posters.py
   KRONVENUE_TRUST_PROXY  '1' to take the client IP from the last X-Forwarded-For entry
   KRONVENUE_FAKE_WEBHOOK_SECRET  HMAC secret of the fake provider's webhooks
@@ -34,7 +35,7 @@ from email.utils import formatdate
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from . import buyer, i18n, pages, payments, pricing, validation
+from . import buyer, i18n, mailer, pages, payments, pricing, validation
 from .engine import EMAIL_RE, Engine, EngineError  # noqa: F401  (EMAIL_RE: kept importable from here)
 
 log = logging.getLogger("kronvenue")
@@ -510,13 +511,14 @@ class App:
         return out
 
     def save_email(self, order_id: str, lang: str | None = None) -> None:
-        """Write the confirmation email to the outbox folder as an .eml file. Never sends anything."""
+        """Write the confirmation email to the outbox folder as an .eml file. The app never sends it itself: the mail
+        sender (kronvenue/mailer.py, scripts/send_mail.py) delivers the outbox when SMTP is configured."""
         try:
             order = self.engine.get_order(order_id)
             if order["status"] != "paid" or not (order.get("tickets") or order.get("lines")):  # a food pre-order has no ticket
                 return
             path = self.outbox / f"order-{order['id']}.eml"
-            if path.exists():
+            if mailer.already_handled(self.outbox, path.name):   # queued, being sent, sent or failed: never twice
                 return
             lang = lang or self._order_lang.get(order["id"]) or i18n.DEFAULT
             event = self.event_for_order(order["event_id"])
