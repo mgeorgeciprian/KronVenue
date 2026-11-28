@@ -1,11 +1,15 @@
 ﻿import os
+import sys
 import tempfile
 import unittest
 import uuid
 from datetime import datetime, timezone
 
-from kronvenue import pricing, tokens
-from kronvenue.engine import Engine, EngineError
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from pricing_support import legacy_prices  # noqa: E402
+from kronvenue import pricing, tokens  # noqa: E402
+from kronvenue.engine import Engine, EngineError  # noqa: E402
 
 MASTER = b"test-master-secret"
 T0 = datetime(2030, 3, 10, 12, 0, tzinfo=timezone.utc)
@@ -109,6 +113,7 @@ class Onboarding(Base):
 
 
 class Publishing(Base):
+    @legacy_prices()   # the flat fee recorded at publish time (there is none today, the mechanism stays)
     def test_trial_then_standard(self):
         vid = self.venue(capacity=500)
         e1, e2 = self.event(vid, 80), self.event(vid, 80)
@@ -129,6 +134,29 @@ class Publishing(Base):
         e3 = self.event(vid, 300)
         self.assertEqual(e3["tier"], "standard")
         self.assertEqual(e3["capacity"], 300)
+
+    def test_free_entry_event_takes_no_trial_slot_and_is_not_capped(self):
+        vid = self.venue(capacity=500)
+        free = self.event(vid, 300, price=0)
+        self.assertEqual((free["tier"], free["flat_fee_bani"], free["capacity"]), ("standard", 0, 300))
+        self.assertEqual(self.eng.get_venue(vid)["free_events_used"], 0)
+        paid = self.event(vid, 80)                  # the trial is still there for the first paid event
+        self.assertEqual(paid["tier"], "free_trial")
+        self.assertEqual(self.eng.get_venue(vid)["free_events_used"], 1)
+        o, tickets = self.buy(free, 3)
+        self.assertEqual(len(tickets), 3)
+        self.assertEqual(self.eng.get_order(o["id"])["commission_bani"], 0)
+        self.assertEqual(self.eng.venue_dashboard(vid)["month_total_due_bani"], 0)
+
+    @legacy_prices()
+    def test_free_entry_event_never_pays_a_flat_fee(self):
+        vid = self.venue(capacity=500)
+        self.event(vid, 80)
+        self.event(vid, 80)                         # trial used up
+        free = self.event(vid, 300, price=0)
+        paid = self.event(vid, 300)
+        self.assertEqual((free["tier"], free["flat_fee_bani"]), ("standard", 0))
+        self.assertEqual((paid["tier"], paid["flat_fee_bani"]), ("standard", pricing.flat_fee(300)))
 
     def test_publish_idempotent_keeps_trial_slot(self):
         vid = self.venue()
@@ -269,6 +297,7 @@ class Checkout(Base):
         self.assertEqual(self.eng.expire_holds(), 0)
         self.assertEqual(self.eng.get_event(ev["id"])["sold"], 3)
 
+    @legacy_prices()   # several monthly bands, to test that they apply across orders
     def test_month_commission_bands_across_orders(self):
         vid = self.venue(capacity=1000)
         self.event(vid, 10)

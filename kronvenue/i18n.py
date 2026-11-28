@@ -37,10 +37,15 @@ RO = {
     "home.how2_h": "2. Plata către tine", "home.how2_p": "Adaugi contul IBAN în care primești banii (acum, în mod test).",
     "home.how3_h": "3. Primul eveniment", "home.how3_p": "Titlu, dată, număr de bilete, preț. Public sau doar pe invitație.",
     "home.price_h": "Prețuri clare",
-    "home.price_free": "Primele {n} evenimente sunt gratuite, cu până la {m} de bilete fiecare.",
+    "home.price_free": "Primele {n} evenimente cu plată sunt fără comision, cu până la {m} de bilete fiecare.",
+    "home.price_free_entry": "Evenimentele cu intrare liberă nu costă nimic: fără comision și fără limită de bilete. "
+                             "Nu consumă cele {n} evenimente de probă.",
     "home.price_flat": "După aceea: {small} pe eveniment (până la {big_min} de bilete) sau {big} pe eveniment (mai mare).",
+    "home.price_noflat": "După aceea: nicio taxă pe eveniment și niciun abonament.",
     "home.price_comm": "Comision per bilet plătit: de la {hi}% la {lo}%, în funcție de câte bilete vinzi pe lună. "
                        "Biletele gratuite nu au comision.",
+    "home.price_comm_one": "Comision de {pct}% pe bilet plătit (cel puțin {min}, dar niciodată peste prețul biletului). "
+                           "Biletele gratuite nu au comision.",
     "home.price_buyer": "Cumpărătorul vede de la început prețul final: biletele plus o taxă de procesare "
                         "({bps}% din bilete + {fixed} pe comandă).",
     "home.upcoming_h": "Evenimente în curând", "home.upcoming_none": "Momentan nu sunt evenimente publice.",
@@ -74,8 +79,8 @@ RO = {
     "dash.h": "Panou locație", "dash.key_h": "Intră cu cheia API",
     "dash.key_p": "Cheia ta a fost afișată o singură dată, la creare. Se păstrează doar cât ține această filă.",
     "dash.key_l": "Cheia API", "dash.key_btn": "Intră", "dash.logout": "Ieși",
-    "dash.month": "Bilete vândute luna aceasta", "dash.due": "De plată luna aceasta (comision + taxe fixe)",
-    "dash.free_left": "Evenimente gratuite rămase", "dash.events": "Evenimentele tale",
+    "dash.month": "Bilete vândute luna aceasta", "dash.due": "De plată luna aceasta",
+    "dash.free_left": "Evenimente de probă rămase", "dash.events": "Evenimentele tale",
     "dash.none": "Nu ai niciun eveniment încă.", "dash.new": "Creează un eveniment",
     "dash.sold": "Vândute", "dash.held": "Rezervate", "dash.left": "Rămase", "dash.gross": "Încasat (bilete)",
     "dash.fees": "Taxe cumpărători", "dash.comm": "Comision", "dash.door": "Cod de ușă",
@@ -115,8 +120,9 @@ RO = {
     "wiz.have_key": "Am deja o cheie API", "wiz.use_key": "Folosește cheia",
     "wiz.key_h": "Salvează cheia API acum",
     "wiz.key_p": "O vezi o singură dată. Fără ea nu poți intra în panou din altă filă sau de pe alt telefon.",
-    "wiz.welcome_h": "Primele 2 evenimente sunt gratuite",
-    "wiz.welcome_p": "Publici primele {n} evenimente fără taxă fixă și fără comision, cu până la {m} de bilete fiecare. "
+    "wiz.welcome_h": "Primele 2 evenimente cu plată sunt fără comision",
+    "wiz.welcome_p": "Publici primele {n} evenimente cu plată fără taxă fixă și fără comision, cu până la {m} de bilete "
+                     "fiecare. Evenimentele cu intrare liberă nu costă nimic și nu au limită de bilete. "
                      "Apoi se aplică prețurile din pagina principală.",
     "wiz.welcome_btn": "Creez primul eveniment",
     "wiz.done_h": "Evenimentul este publicat", "wiz.done_p": "Trimite linkul mai departe.",
@@ -141,7 +147,7 @@ RO = {
     "js.v_date_invalid": "Alege data și ora.",
     "js.v_date_future": "Data trebuie să fie în viitor.",
     "js.v_price": "Preț valid, de exemplu 30 sau 30,50 (maxim 2 zecimale).",
-    "js.v_price_free": "Bilete gratuite: cumpărătorii nu plătesc nimic.",
+    "js.v_price_free": "Bilete gratuite: cumpărătorii nu plătesc nimic, iar evenimentul nu consumă un eveniment de probă.",
     "js.v_qty": "Alege între 1 și {n} bilete.",
     "js.v_ack": "Bifează că ai citit informarea despre dreptul de retragere.",
     "js.v_key": "Introdu cheia API.",
@@ -214,10 +220,15 @@ EN = {
     "home.how2_h": "2. Payout to you", "home.how2_p": "Add the IBAN that receives your money (test mode for now).",
     "home.how3_h": "3. First event", "home.how3_p": "Title, date, ticket count, price. Public or invite-only.",
     "home.price_h": "Plain pricing",
-    "home.price_free": "Your first {n} events are free, up to {m} tickets each.",
+    "home.price_free": "Your first {n} paid events carry no commission, up to {m} tickets each.",
+    "home.price_free_entry": "Free-entry events cost nothing: no commission and no ticket limit. "
+                             "They do not use up your {n} trial events.",
     "home.price_flat": "After that: {small} per event (up to {big_min} tickets) or {big} per event (bigger).",
+    "home.price_noflat": "After that: no fee per event and no subscription.",
     "home.price_comm": "Commission per paid ticket: from {hi}% down to {lo}%, depending on how many tickets you sell "
                        "in a month. Free tickets carry no commission.",
+    "home.price_comm_one": "Commission of {pct}% per paid ticket (at least {min}, never more than the ticket price). "
+                           "Free tickets carry no commission.",
     "home.price_buyer": "Buyers see the final price from the start: tickets plus a processing fee "
                         "({bps}% of tickets + {fixed} per order).",
     "home.upcoming_h": "Coming up", "home.upcoming_none": "There are no public events right now.",
@@ -248,8 +259,8 @@ EN = {
     "dash.h": "Venue dashboard", "dash.key_h": "Sign in with your API key",
     "dash.key_p": "Your key was shown once, when you created the venue. It is kept only while this tab is open.",
     "dash.key_l": "API key", "dash.key_btn": "Sign in", "dash.logout": "Sign out",
-    "dash.month": "Tickets sold this month", "dash.due": "Due this month (commission + flat fees)",
-    "dash.free_left": "Free events left", "dash.events": "Your events",
+    "dash.month": "Tickets sold this month", "dash.due": "Due this month",
+    "dash.free_left": "Trial events left", "dash.events": "Your events",
     "dash.none": "You have no events yet.", "dash.new": "Create an event",
     "dash.sold": "Sold", "dash.held": "Held", "dash.left": "Remaining", "dash.gross": "Gross (tickets)",
     "dash.fees": "Buyer fees", "dash.comm": "Commission", "dash.door": "Door code",
@@ -286,8 +297,9 @@ EN = {
     "wiz.have_key": "I already have an API key", "wiz.use_key": "Use this key",
     "wiz.key_h": "Save your API key now",
     "wiz.key_p": "You see it once. Without it you cannot open the dashboard from another tab or phone.",
-    "wiz.welcome_h": "Your first 2 events are free",
-    "wiz.welcome_p": "Publish your first {n} events with no flat fee and no commission, up to {m} tickets each. "
+    "wiz.welcome_h": "Your first 2 paid events carry no commission",
+    "wiz.welcome_p": "Publish your first {n} paid events with no flat fee and no commission, up to {m} tickets each. "
+                     "Free-entry events cost nothing and have no ticket limit. "
                      "After that the prices on the home page apply.",
     "wiz.welcome_btn": "Create my first event",
     "wiz.done_h": "Your event is published", "wiz.done_p": "Share the link.",
@@ -311,7 +323,7 @@ EN = {
     "js.v_date_invalid": "Pick a date and time.",
     "js.v_date_future": "The date must be in the future.",
     "js.v_price": "A valid price, for example 30 or 30.50 (at most 2 decimals).",
-    "js.v_price_free": "Free tickets: buyers pay nothing.",
+    "js.v_price_free": "Free tickets: buyers pay nothing, and the event does not use up a trial event.",
     "js.v_qty": "Choose between 1 and {n} tickets.",
     "js.v_ack": "Tick the box to confirm you read the withdrawal notice.",
     "js.v_key": "Enter the API key.",

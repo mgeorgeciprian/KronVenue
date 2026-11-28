@@ -202,11 +202,17 @@ def _event_card(lang: str, ev: dict) -> str:
 
 def landing(lang: str, events: list[dict]) -> str:
     bands = pricing.BANDS
+    flat_line = (L(lang, "home.price_flat", small=money(pricing.FLAT_FEE_SMALL_BANI, lang),
+                   big=money(pricing.FLAT_FEE_BIG_BANI, lang), big_min=pricing.BIG_EVENT_MIN_CAPACITY)
+                 if pricing.has_flat_fee() else L(lang, "home.price_noflat"))
+    comm_line = (L(lang, "home.price_comm_one", pct=_pct(bands[0].bps, lang), min=money(bands[0].min_bani, lang))
+                 if len(bands) == 1 else
+                 L(lang, "home.price_comm", hi=_pct(bands[0].bps, lang), lo=_pct(bands[-1].bps, lang)))
     price_lines = [
         L(lang, "home.price_free", n=pricing.FREE_EVENTS, m=pricing.FREE_EVENT_MAX_TICKETS),
-        L(lang, "home.price_flat", small=money(pricing.FLAT_FEE_SMALL_BANI, lang),
-          big=money(pricing.FLAT_FEE_BIG_BANI, lang), big_min=pricing.BIG_EVENT_MIN_CAPACITY),
-        L(lang, "home.price_comm", hi=_pct(bands[0].bps, lang), lo=_pct(bands[-1].bps, lang)),
+        L(lang, "home.price_free_entry", n=pricing.FREE_EVENTS),
+        flat_line,
+        comm_line,
         L(lang, "home.price_buyer", bps=_pct(pricing.BUYER_FEE_BPS, lang),
           fixed=money(pricing.BUYER_FEE_FIXED_BANI, lang)),
     ]

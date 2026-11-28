@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from pricing_support import legacy_prices  # noqa: E402
 from qa_support import ApiCase, BUYER, EngineCase, MASTER, STARTS, Clock  # noqa: E402
 from kronvenue import ext_seating as es  # noqa: E402
 from kronvenue import i18n, pages, pricing  # noqa: E402
@@ -184,8 +185,9 @@ class PricingAdditions(unittest.TestCase):
                              (s, price, qty))
         self.assertEqual(pricing.commission_for_prices(5, []), 0)
 
+    @legacy_prices()
     def test_mixed_prices_worked_example(self):
-        # ticket 300 is the last one in the 3% band, ticket 301 the first in the 2.5% band
+        # with the legacy bands: ticket 300 is the last one in the 3% band, ticket 301 the first in the 2.5% band
         self.assertEqual(pricing.commission_for_prices(299, [3000, 4500]), 90 + 113)   # 112.5 rounds half up
         # a 30 bani seat pays at most its price; a free seat pays nothing but still takes its place in the count
         self.assertEqual(pricing.commission_for_prices(0, [30, 0, 3000]), 30 + 0 + 90)
@@ -435,6 +437,7 @@ class SeatedEngine(EngineCase):
         self.eng.expire_holds()
         self.assertEqual(self.eng.seat_map(ev["id"])["counts"]["sold"], 2)
 
+    @legacy_prices()   # 3% of each seat's price, worked by hand below
     def test_commission_follows_the_price_of_each_seat(self):
         v = self.venue()
         for i in range(2):                                    # use up the two free-trial events first

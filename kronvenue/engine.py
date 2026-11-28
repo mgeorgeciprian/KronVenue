@@ -386,14 +386,18 @@ class Engine:
             now = self._now()
             if ev["starts_at"] <= _iso(now):
                 raise EngineError("expired", "event already started")
+            # A free-entry event (price 0) costs nothing and never takes a free-trial slot, so it is never capped either.
+            free_entry = pricing.is_free_entry(ev["price_bani"])
             # Atomic free-trial claim: only one concurrent publisher can take the last slot.
-            claim = None if paid else c.execute("UPDATE venues SET free_events_used = free_events_used + 1 "
-                                                "WHERE id = ? AND free_events_used < ?", (venue["id"], pricing.FREE_EVENTS))
+            claim = None if (paid or free_entry) else c.execute(
+                "UPDATE venues SET free_events_used = free_events_used + 1 WHERE id = ? AND free_events_used < ?",
+                (venue["id"], pricing.FREE_EVENTS))
             if claim is not None and claim.rowcount == 1:
                 tier, flat = "free_trial", 0
                 capacity = min(ev["capacity"], pricing.FREE_EVENT_MAX_TICKETS)
             else:
-                tier, flat, capacity = "standard", pricing.flat_fee(ev["capacity"]), ev["capacity"]
+                tier, capacity = "standard", ev["capacity"]
+                flat = 0 if free_entry else pricing.flat_fee(ev["capacity"])
             seats = c.execute("SELECT seat_count FROM seat_layouts WHERE event_id = ?", (ev["id"],)).fetchone()
             if seats is not None and seats["seat_count"] != capacity:
                 # Reserved seating: capacity must stay equal to the number of seats, so the free-trial cap cannot

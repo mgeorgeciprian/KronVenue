@@ -15,6 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from pricing_support import legacy_prices  # noqa: E402
 from qa_support import ApiCase, BUYER, EngineCase, MASTER, STARTS  # noqa: E402
 from test_pos import PosCase  # noqa: E402
 from kronvenue import ext_hall, ext_seating as es  # noqa: E402,F401  (importing ext_hall registers the hall.* texts)
@@ -435,6 +436,7 @@ class PreviewEndpoint(HallCase):
         # every row and section label of a removed seat is still drawn; the bounds follow the live seats
         self.assertEqual(j["layout"]["rows"], list("ABCDEF"))
 
+    @legacy_prices()   # a small and a big flat fee (there is none today, the preview still follows the seat count)
     def test_the_flat_fee_follows_the_seat_count(self):
         key = self.venue()
         small = self.preview(key, {"kind": "straight", "rows": 10, "seats_first_row": 15, "aisles": 0}).json()

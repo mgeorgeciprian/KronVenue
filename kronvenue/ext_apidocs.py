@@ -235,8 +235,9 @@ _EN = {
                   "`capacity` at most the venue capacity. The event is a draft until you publish it. For "
                   "`visibility` private the answer also holds `invite_token` and `invite_url`, once.",
     "docs.qs5_h": "5. Publish the event",
-    "docs.qs5_p": "Your first {n} published events are the free trial: no flat fee, no commission, capacity capped "
-                  "at {m} tickets. Publishing twice is safe.",
+    "docs.qs5_p": "Your first {n} published paid events are the free trial: no flat fee, no commission, capacity "
+                  "capped at {m} tickets. A free-entry event (price 0) never takes a trial slot. Publishing twice is "
+                  "safe.",
     "docs.qs6_h": "6. Read the public price",
     "docs.qs6_p": "No key needed. `quotes` is what a buyer pays for 1 to 10 tickets, fee included, so you can show "
                   "the final price before checkout. The list is shortened here.",
@@ -283,12 +284,20 @@ _EN = {
     "docs.pr_venue_h": "What the venue pays", "docs.pr_buyer_h": "What the buyer pays",
     "docs.pr_col_item": "Item", "docs.pr_col_rule": "Rule", "docs.pr_col_amount": "Amount",
     "docs.pr_trial": "Free trial",
-    "docs.pr_trial_v": "The first {n} events a venue publishes: no flat fee and no commission. Capacity is capped at "
-                       "{m} tickets per event (the publish answer shows the capped number).",
+    "docs.pr_trial_v": "The first {n} paid events a venue publishes: no flat fee and no commission. Capacity is capped at "
+                       "{m} tickets per event (the publish answer shows the capped number). A free-entry event (price 0) "
+                       "costs nothing, never takes a trial slot and is never capped.",
     "docs.pr_flat_small": "Flat fee, small event",
     "docs.pr_flat_small_v": "Per event published after the trial, with a capacity of up to {big_min} tickets.",
     "docs.pr_flat_big": "Flat fee, big event",
     "docs.pr_flat_big_v": "Per event published after the trial, with a capacity of more than {big_min} tickets.",
+    "docs.pr_flat_none": "Fee per event",
+    "docs.pr_flat_none_v": "No fee: after the trial the venue pays only the commission.",
+    "docs.pr_comm_one_v": "Per paid ticket. Free tickets and trial events carry none. It never exceeds the ticket price.",
+    "docs.pr_comm_one_amount": "{pct}%, at least {min}",
+    "docs.pr_band_all": "Every paid ticket",
+    "docs.pr_band_one_h": "Commission rate",
+    "docs.pr_example_one_p2": "The venue's commission is {c1} per ticket.",
     "docs.pr_comm": "Commission",
     "docs.pr_comm_v": "Per paid ticket, by how many paid tickets the venue sold in the calendar month. Each band "
                       "applies only to the tickets inside it. Free tickets and trial events carry none. It never "
@@ -732,8 +741,9 @@ _RO = {
                   "în viitor, iar `capacity` cel mult capacitatea locației. Evenimentul este ciornă până îl publici. "
                   "Pentru `visibility` private, răspunsul conține și `invite_token` și `invite_url`, o singură dată.",
     "docs.qs5_h": "5. Publică evenimentul",
-    "docs.qs5_p": "Primele {n} evenimente publicate sunt perioada gratuită: fără taxă fixă, fără comision, cu "
-                  "capacitatea limitată la {m} de bilete. Publicarea repetată este sigură.",
+    "docs.qs5_p": "Primele {n} evenimente cu plată publicate sunt perioada gratuită: fără taxă fixă, fără comision, "
+                  "cu capacitatea limitată la {m} de bilete. Un eveniment cu intrare liberă (preț 0) nu consumă un "
+                  "eveniment de probă. Publicarea repetată este sigură.",
     "docs.qs6_h": "6. Citește prețul public",
     "docs.qs6_p": "Fără cheie. `quotes` arată ce plătește un cumpărător pentru 1 până la 10 bilete, cu taxa inclusă, "
                   "ca să afișezi prețul final înainte de plată. Aici lista este scurtată.",
@@ -780,13 +790,23 @@ _RO = {
     "docs.pr_venue_h": "Ce plătește locația", "docs.pr_buyer_h": "Ce plătește cumpărătorul",
     "docs.pr_col_item": "Element", "docs.pr_col_rule": "Regulă", "docs.pr_col_amount": "Sumă",
     "docs.pr_trial": "Perioadă gratuită",
-    "docs.pr_trial_v": "Primele {n} evenimente publicate de o locație: fără taxă fixă și fără comision. Capacitatea "
-                       "este limitată la {m} de bilete pe eveniment (răspunsul de publicare arată numărul limitat).",
+    "docs.pr_trial_v": "Primele {n} evenimente cu plată publicate de o locație: fără taxă fixă și fără comision. "
+                       "Capacitatea este limitată la {m} de bilete pe eveniment (răspunsul de publicare arată numărul "
+                       "limitat). Un eveniment cu intrare liberă (preț 0) nu costă nimic, nu consumă un eveniment de "
+                       "probă și nu are limită.",
     "docs.pr_flat_small": "Taxă fixă, eveniment mic",
     "docs.pr_flat_small_v": "Pe eveniment publicat după perioada gratuită, cu o capacitate de cel mult {big_min} de "
                             "bilete.",
     "docs.pr_flat_big": "Taxă fixă, eveniment mare",
     "docs.pr_flat_big_v": "Pe eveniment publicat după perioada gratuită, cu o capacitate de peste {big_min} de bilete.",
+    "docs.pr_flat_none": "Taxă pe eveniment",
+    "docs.pr_flat_none_v": "Niciuna: după perioada gratuită, locația plătește doar comisionul.",
+    "docs.pr_comm_one_v": "Pe bilet plătit. Biletele gratuite și evenimentele din perioada gratuită nu au comision. Nu "
+                          "depășește niciodată prețul biletului.",
+    "docs.pr_comm_one_amount": "{pct}%, cel puțin {min}",
+    "docs.pr_band_all": "Orice bilet plătit",
+    "docs.pr_band_one_h": "Rata comisionului",
+    "docs.pr_example_one_p2": "Comisionul locației este {c1} pe bilet.",
     "docs.pr_comm": "Comision",
     "docs.pr_comm_v": "Pe bilet plătit, în funcție de câte bilete plătite a vândut locația în luna calendaristică. "
                       "Fiecare treaptă se aplică doar biletelor din ea. Biletele gratuite și evenimentele din "
@@ -1435,7 +1455,8 @@ def pricing_facts() -> dict:
     return {
         "currency": "RON", "unit": "bani",
         "free_trial": {"events_per_venue": pricing.FREE_EVENTS, "max_tickets_per_event": pricing.FREE_EVENT_MAX_TICKETS,
-                       "flat_fee_bani": 0, "commission": "none"},
+                       "flat_fee_bani": 0, "commission": "none",
+                       "applies_to": "paid events; a free-entry event (price_bani 0) never takes a slot and is never capped"},
         "flat_fee_after_trial": {"small_event_bani": pricing.FLAT_FEE_SMALL_BANI, "big_event_bani": pricing.FLAT_FEE_BIG_BANI,
                                  "big_event_if_capacity_above": pricing.BIG_EVENT_MIN_CAPACITY},
         "commission_bands": [{"from_ticket": lo, "to_ticket": hi, "rate_bps": bps, "min_bani_per_ticket": mn}
@@ -2153,7 +2174,8 @@ def _paths(app, ex: Examples) -> dict:
             "Publishes a draft event. The venue must be `active`. While the venue has used fewer than "
             f"{pricing.FREE_EVENTS} free-trial events this one takes a slot (`tier` `free_trial`, no flat fee, no "
             f"commission, capacity capped at {pricing.FREE_EVENT_MAX_TICKETS}); after that `tier` is `standard` and "
-            "`flat_fee_bani` is charged. Idempotent: publishing a published event returns it unchanged.\n\n"
+            "`flat_fee_bani` is charged. A free-entry event (`price_bani` 0) never takes a slot and is never capped: "
+            "`tier` `standard`, `flat_fee_bani` 0. Idempotent: publishing a published event returns it unchanged.\n\n"
             "Errors: `404` if the event is not yours, `409 not_active` (onboarding not complete or event cannot be "
             "published), `410 expired` (the event already started).", [event_id], None,
             {"200": _ok("The published event.", "OwnerEvent", ex.event(owner=True)), "401": unauth_k, "404": notfound,
@@ -2582,6 +2604,16 @@ def build_openapi(app) -> dict:
     bands = "; ".join(
         f"tickets {lo}-{hi if hi else 'and up'}: {bps / 100:g}% (min {mn / 100:.2f} RON)"
         for lo, hi, bps, mn in _band_rows())
+    if len(pricing.BANDS) == 1:
+        b = pricing.BANDS[0]
+        comm_line = (f"- Commission: {b.bps / 100:g}% of every paid ticket, at least {b.min_bani / 100:.2f} RON and never "
+                     "more than the ticket price. Free tickets and trial events carry none.")
+    else:
+        comm_line = ("- Commission per paid ticket by the venue's paid tickets in the calendar month, each band only on "
+                     f"the tickets inside it: {bands}. Free tickets and trial events carry none.")
+    flat_line = (f"- After the trial each published event pays a flat fee: {pricing.FLAT_FEE_SMALL_BANI} bani, or "
+                 f"{pricing.FLAT_FEE_BIG_BANI} bani when its capacity is above {pricing.BIG_EVENT_MIN_CAPACITY}."
+                 if pricing.has_flat_fee() else "- After the trial there is no fee per event: the venue pays only the commission.")
     rl = {name: f"{_rl(app, name)[0]} per {_rl(app, name)[1]} minutes per IP address"
           for name in ("venue_create", "checkout", "auth_fail", "login_fail", "invite_fail")}
     description = f"""\
@@ -2598,9 +2630,9 @@ Human documentation with a quick start, curl and Python examples: `/developers`.
 - **Rate limits** (per IP address, in memory, `429` + `Retry-After`): create venue {rl['venue_create']}; checkout {rl['checkout']}; wrong keys or sessions {rl['auth_fail']}; wrong door codes {rl['login_fail']}; wrong invite tokens {rl['invite_fail']}.
 
 ## Free trial and pricing (what affects an integrator)
-- The first {pricing.FREE_EVENTS} events a venue publishes are a free trial: no flat fee, no commission, capacity capped at {pricing.FREE_EVENT_MAX_TICKETS} tickets (the publish answer shows the capped capacity).
-- After the trial each published event pays a flat fee: {pricing.FLAT_FEE_SMALL_BANI} bani, or {pricing.FLAT_FEE_BIG_BANI} bani when its capacity is above {pricing.BIG_EVENT_MIN_CAPACITY}.
-- Commission per paid ticket by the venue's paid tickets in the calendar month, each band only on the tickets inside it: {bands}. Free tickets and trial events carry none.
+- The first {pricing.FREE_EVENTS} paid events a venue publishes are a free trial: no flat fee, no commission, capacity capped at {pricing.FREE_EVENT_MAX_TICKETS} tickets (the publish answer shows the capped capacity). A free-entry event (`price_bani` 0) costs nothing, never takes a trial slot and is never capped (`tier` `standard`, `flat_fee_bani` 0).
+{flat_line}
+{comm_line}
 - The buyer pays the ticket subtotal plus a processing fee of {pricing.BUYER_FEE_BPS / 100:g}% plus {pricing.BUYER_FEE_FIXED_BANI} bani per order (free orders: no fee). `quotes` on the public event shows the exact total for 1 to {engine.MAX_QTY} tickets. Machine-readable copy: `x-pricing`.
 - In this version fees are calculated and reported (dashboard) but not collected.
 
@@ -3102,16 +3134,27 @@ class _Page:
     def pricing(self) -> str:
         t, lang, m = self.t, self.lang, self.money
         small_bani, big_bani = pricing.FLAT_FEE_SMALL_BANI, pricing.FLAT_FEE_BIG_BANI
+        one_band = len(pricing.BANDS) == 1
         head = [t("docs.pr_col_item"), t("docs.pr_col_rule"), t("docs.pr_col_amount")]
-        venue_rows = [
-            [t("docs.pr_trial"), t("docs.pr_trial_v", n=pricing.FREE_EVENTS, m=pricing.FREE_EVENT_MAX_TICKETS), m(0)],
-            [t("docs.pr_flat_small"), t("docs.pr_flat_small_v", big_min=pricing.BIG_EVENT_MIN_CAPACITY), m(small_bani)],
-            [t("docs.pr_flat_big"), t("docs.pr_flat_big_v", big_min=pricing.BIG_EVENT_MIN_CAPACITY), m(big_bani)],
-            [t("docs.pr_comm"), t("docs.pr_comm_v"), t("docs.pr_comm_amount")],
-        ]
+        venue_rows = [[t("docs.pr_trial"), t("docs.pr_trial_v", n=pricing.FREE_EVENTS, m=pricing.FREE_EVENT_MAX_TICKETS),
+                       m(0)]]
+        if pricing.has_flat_fee():
+            venue_rows += [
+                [t("docs.pr_flat_small"), t("docs.pr_flat_small_v", big_min=pricing.BIG_EVENT_MIN_CAPACITY), m(small_bani)],
+                [t("docs.pr_flat_big"), t("docs.pr_flat_big_v", big_min=pricing.BIG_EVENT_MIN_CAPACITY), m(big_bani)],
+            ]
+        else:
+            venue_rows.append([t("docs.pr_flat_none"), t("docs.pr_flat_none_v"), m(0)])
+        if one_band:
+            band = pricing.BANDS[0]
+            venue_rows.append([t("docs.pr_comm"), t("docs.pr_comm_one_v"),
+                               t("docs.pr_comm_one_amount", pct=_pct(band.bps, lang), min=m(band.min_bani))])
+        else:
+            venue_rows.append([t("docs.pr_comm"), t("docs.pr_comm_v"), t("docs.pr_comm_amount")])
         band_rows = []
         for lo, hi, bps, mn in _band_rows():
-            span = (t("docs.pr_band_over", lo=_num(lo - 1, lang)) if hi is None
+            span = (t("docs.pr_band_all") if one_band
+                    else t("docs.pr_band_over", lo=_num(lo - 1, lang)) if hi is None
                     else t("docs.pr_band_range", lo=_num(lo, lang), hi=_num(hi, lang)))
             band_rows.append([span, f"{_pct(bps, lang)}%", m(mn)])
         pct = _pct(pricing.BUYER_FEE_BPS, lang)
@@ -3129,12 +3172,14 @@ class _Page:
         return self.section("pricing", (
             f'<p>{t("docs.pr_intro")}</p>'
             + _table(t("docs.pr_venue_h"), head, venue_rows)
-            + _table(t("docs.pr_band_h"), [t("docs.pr_band_col_tickets"), t("docs.pr_band_col_rate"),
+            + _table(t("docs.pr_band_one_h") if one_band else t("docs.pr_band_h"),
+                     [t("docs.pr_band_col_tickets"), t("docs.pr_band_col_rate"),
                                           t("docs.pr_band_col_min")], band_rows)
             + _table(t("docs.pr_buyer_h"), head, buyer_rows)
             + f'<h3>{t("docs.pr_example_h", price=m(price))}</h3>'
             + f'<p>{t("docs.pr_example_p1", tot1=m(q1.total), sub1=m(q1.subtotal), fee1=m(q1.buyer_fee), tot4=m(q4.total), sub4=m(q4.subtotal), fee4=m(q4.buyer_fee))}</p>'
-            + f'<p>{t("docs.pr_example_p2", c1=m(c1), c301=m(c301))}</p>'
+            + (f'<p>{t("docs.pr_example_one_p2", c1=m(c1))}</p>' if one_band
+               else f'<p>{t("docs.pr_example_p2", c1=m(c1), c301=m(c301))}</p>')
             + (f'<p>{t("docs.pr_note_seats")}</p>' if seating_on(self.app) else "")
             + f'<p class="card note">{t("docs.pr_note_collect")}</p>'))
 

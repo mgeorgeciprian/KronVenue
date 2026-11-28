@@ -36,6 +36,7 @@ from urllib.parse import urlsplit
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import qa_support  # noqa: E402
+from pricing_support import legacy_prices  # noqa: E402
 from qa_support import BUYER, MASTER, SECRET, STARTS, call  # noqa: E402
 from kronvenue import api, buyer, engine, ext_apidocs, ext_seating, i18n, pages, payments, pricing  # noqa: E402
 from kronvenue.engine import Engine  # noqa: E402
@@ -1691,6 +1692,8 @@ class PageStrings(Docs):
         every = {k for k in i18n.RO if k.startswith("docs.")}
         for lang in ("ro", "en"):
             used = self.used_keys(lang) | self.used_keys(lang, self.live_app())
+            with legacy_prices():   # flat fees and several bands: the texts the current prices do not need
+                used |= self.used_keys(lang)
             self.assertEqual(sorted(used - every), [], f"{lang}: keys used but not registered")
             self.assertEqual(sorted(every - used), [], f"{lang}: dead strings, never rendered")
 
@@ -1809,13 +1812,25 @@ class PageContent(Docs):
         return m.group(0)
 
     def test_pricing_tables_show_the_numbers_of_pricing_py(self):
+        self.check_pricing_tables()
+
+    def test_pricing_tables_with_flat_fees_and_bands(self):
+        with legacy_prices():
+            self.check_pricing_tables()
+
+    def check_pricing_tables(self):
         for lang, dec, thou in (("ro", ",", "."), ("en", ".", ",")):
             sec = self.section(self.page(lang), "pricing")
             money = lambda b: pages.money(b, lang)  # noqa: E731
             for bani in (pricing.FLAT_FEE_SMALL_BANI, pricing.FLAT_FEE_BIG_BANI, pricing.BUYER_FEE_FIXED_BANI):
                 self.assertIn(money(bani), sec)
             self.assertIn(money(0), sec)
-            for n in (pricing.FREE_EVENTS, pricing.FREE_EVENT_MAX_TICKETS, pricing.BIG_EVENT_MIN_CAPACITY):
+            numbers = [pricing.FREE_EVENTS, pricing.FREE_EVENT_MAX_TICKETS]
+            if pricing.has_flat_fee():
+                numbers.append(pricing.BIG_EVENT_MIN_CAPACITY)
+            else:
+                self.assertIn("doar comisionul" if lang == "ro" else "only the commission", sec)
+            for n in numbers:
                 self.assertRegex(sec, rf"\b{n}\b")
             pct = lambda bps: (f"{bps // 100}" if bps % 100 == 0 else f"{bps / 100:g}").replace(".", dec)  # noqa: E731
             self.assertIn(f"{pct(pricing.BUYER_FEE_BPS)}% + {money(pricing.BUYER_FEE_FIXED_BANI)}", sec)
@@ -1827,7 +1842,9 @@ class PageContent(Docs):
             for (head, rate, minimum), band in zip(band_rows, pricing.BANDS):
                 self.assertIn(f"{pct(band.bps)}%", rate)
                 self.assertEqual(minimum, money(band.min_bani))
-                if band.up_to < 10**9:
+                if len(pricing.BANDS) == 1:
+                    self.assertEqual(head, "Orice bilet plătit" if lang == "ro" else "Every paid ticket")
+                elif band.up_to < 10**9:
                     self.assertIn(f"{fmt(lo)} - {fmt(band.up_to)}", head)
                 else:
                     self.assertIn(fmt(lo - 1), head)

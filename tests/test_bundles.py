@@ -2,7 +2,8 @@
 catalogue and settings endpoints, the buyer page, the ticket page, i18n and escaping.
 
 Money is worked by hand in the comments: the buyer fee is 2% + 1.20 RON of the whole amount (pricing.quote_subtotal),
-the platform commission is 3% of each ticket's part (minimum 0.40 RON) in the first band of the month."""
+the platform commission is 3% of each ticket's part (minimum 0.40 RON) in the first band of the month: the Pricing
+tests pin those legacy bands (tests/pricing_support.py), because they test the ticket part, not today's rate."""
 import os
 import re
 import sys
@@ -14,6 +15,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from bundle_support import BundleApiBase, BundleEngineCase, addon_line, bundle_line  # noqa: E402
+from pricing_support import legacy_prices  # noqa: E402
 from qa_support import BUYER as API_BUYER  # noqa: E402
 from qa_support import STARTS as STARTS_API  # noqa: E402
 
@@ -29,6 +31,7 @@ def uuid_hex() -> str:
     return uuid.uuid4().hex
 
 
+@legacy_prices()
 class Pricing(BundleEngineCase):
     def test_a_plain_order_through_lines_equals_the_old_path(self):
         """Same subtotal, fee, total and commission as reserve() without lines (pricing.quote_order / commission)."""

@@ -2,7 +2,8 @@
 configurator API rules (what each type may contain).
 
 Money is worked by hand in the comments. Buyer fee: 2% + 1.20 RON of the whole amount. Commission: 3% of each ticket's part
-(minimum 0.40 RON, rounded half up) in the first monthly band; consumption and merch carry none."""
+(minimum 0.40 RON, rounded half up) in the first monthly band; consumption and merch carry none. These are the legacy
+bands, pinned with tests/pricing_support.py: the tests check the ticket part, not today's rate."""
 import os
 import sys
 import threading
@@ -13,6 +14,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from bundle_support import BundleApiBase, BundleEngineCase, addon_line, bundle_line  # noqa: E402
+from pricing_support import legacy_prices  # noqa: E402
 from qa_support import BUYER as API_BUYER  # noqa: E402
 
 from kronvenue import i18n, pricing  # noqa: E402
@@ -21,6 +23,7 @@ from kronvenue.bundles_core import BundleError  # noqa: E402
 ROOT = Path(__file__).resolve().parent.parent
 
 
+@legacy_prices()
 class FoodOnlyOrders(BundleEngineCase):
     """An order with no ticket: popcorn and drinks ordered ahead, picked up at the bar."""
 
@@ -209,6 +212,7 @@ class FoodOnlyOrders(BundleEngineCase):
         self.assertEqual(getattr(e, "key", None), "bundle.err_seated")
 
 
+@legacy_prices()
 class FamilySizes(BundleEngineCase):
     """A family or group pack of VARIABLE size: the venue offers some sizes, each with its own price."""
 

@@ -45,12 +45,15 @@ Emails go to `kronvenue-outbox/`, never sent. Production: `gunicorn kronvenue.ap
 
 ## Pricing rules (`kronvenue/pricing.py`)
 
-- First 2 events per venue are free (up to 100 tickets each), no commission.
-- After that a flat fee per event: EUR 10 for a small event, EUR 20 for a big one (big = more than 150 tickets; confirm this cut-off).
-- Commission paid by the venue, by tickets sold in the calendar month, each band applied only to the tickets inside it:
-  1-300: 3.0% (min 0.40 RON) · 301-1,000: 2.5% (min 0.35) · 1,001-3,000: 2.0% (min 0.30) · over 3,000: 1.5% (min 0.25).
+- First 2 paid events per venue are free (up to 100 tickets each), no commission. A free-entry event (price 0) costs
+  nothing, never takes one of those 2 trial slots and is never capped (`pricing.is_free_entry`, since 2026-11-27).
+- After that no fee per event and no subscription (since 2026-11-27; the closest competitor charges none either).
+  The mechanism stays: set `FLAT_FEE_SMALL_BANI` / `FLAT_FEE_BIG_BANI` and the engine, dashboard, home page and API docs show it.
+- Commission paid by the venue: 2% of every paid ticket, at least 0.30 RON, never more than the ticket price.
+  `BANDS` can hold monthly volume bands again (each band applied only to the tickets inside it); the texts switch to a band table.
+  Many tests pin the previous bands (3% to 1.5%) and flat fees with `tests/pricing_support.py` to keep testing the mechanism.
 - Online buyers pay a processing fee of 2% + 1.20 RON per order, shown in the price from the first screen. Door (POS) sales carry no buyer fee.
-- Bundles: the buyer pays the bundle price the venue set. The commission applies only to the TICKET PART (`ticket_value_bani`, default = price minus the items, never below 0 or above the price) split over the bundle's tickets; merch and consumption carry none. The buyer fee is computed on the whole amount charged. Every ticket counts toward the monthly bands. A food-and-drinks pre-order has no tickets: no capacity change, no commission, the buyer fee is still charged, and the event must be on sale. A family pack has a price per size (helper: `family_prices` = base + per extra person), one ticket per person, items and perks per person or per pack; the "at most 2 adults" note is display only.
+- Bundles: the buyer pays the bundle price the venue set. The commission applies only to the TICKET PART (`ticket_value_bani`, default = price minus the items, never below 0 or above the price) split over the bundle's tickets; merch and consumption carry none. The buyer fee is computed on the whole amount charged. Every ticket counts toward the monthly bands (when there are several). A food-and-drinks pre-order has no tickets: no capacity change, no commission, the buyer fee is still charged, and the event must be on sale. A family pack has a price per size (helper: `family_prices` = base + per extra person), one ticket per person, items and perks per person or per pack; the "at most 2 adults" note is display only.
 - All money is integer bani. No floats.
 
 ## Price cards, categories and members (`kronvenue/price_rules.py`, `members.py`)

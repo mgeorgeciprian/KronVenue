@@ -82,7 +82,8 @@
       if (intIn(raw, 1, 5000) === null) return bad('js.v_int_range', { lo: 1, hi: max });
       var n = parseInt(raw, 10);
       if (n > max) return bad('js.v_capacity_venue', { n: max });
-      if (n > FREE_MAX && venue && venue.free_events_left > 0) return warn('js.v_capacity_trial', { n: FREE_MAX });
+      var price = parsePrice($('price').value);   /* a free-entry event never takes a trial slot: no cap */
+      if (n > FREE_MAX && price !== 0 && venue && venue.free_events_left > 0) return warn('js.v_capacity_trial', { n: FREE_MAX });
       return ok();
     },
     price: function () {

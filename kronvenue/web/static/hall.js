@@ -342,7 +342,8 @@
     return d;
   }
   function trialIssue(n) {
-    return !!(ev && venue && ev.status === 'draft' && n > CFG.free_max && venue.free_events_left > 0);
+    /* a free-entry event (price 0) never takes a trial slot, so the trial cap does not apply to it */
+    return !!(ev && venue && ev.status === 'draft' && ev.price_bani > 0 && n > CFG.free_max && venue.free_events_left > 0);
   }
   function renderSummary(announce) {
     var c = counts(), n = seatCount(c), p = prices();

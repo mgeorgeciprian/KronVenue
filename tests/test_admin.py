@@ -22,6 +22,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+from pricing_support import legacy_prices  # noqa: E402
 from qa_support import BUYER, MASTER, SECRET, STARTS, Clock, call  # noqa: E402
 from kronvenue import admin_auth, admin_cli, admin_text, admin_webhooks as wh, api, i18n, payments, whitelabel  # noqa: E402
 from kronvenue.engine import Engine  # noqa: E402
@@ -431,6 +432,7 @@ class Venues(AdminCase):
             self.assertNotIn("@", a["details"], "search terms (emails) are never written to the audit log")
             self.assertNotIn("brasov", a["details"].lower())
 
+    @legacy_prices()   # a 50 RON flat fee on the paid event, so the flat-fee figure is tested
     def test_detail_has_counts_and_fees_but_no_buyer_personal_data(self):
         key, vid = self.venue()
         hv = {"X-Venue-Key": key}

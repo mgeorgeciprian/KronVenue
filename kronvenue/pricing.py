@@ -8,17 +8,30 @@ from dataclasses import dataclass
 from typing import Iterable
 
 # --- Free trial -------------------------------------------------------------
+# The first FREE_EVENTS paid events of a venue carry no commission and no flat fee, capped at FREE_EVENT_MAX_TICKETS.
+# A free-entry event (ticket price 0) costs nothing at all, so it never takes a trial slot and is never capped
+# (decided 2026-11-27).
 FREE_EVENTS = 2
 FREE_EVENT_MAX_TICKETS = 100
 
+
+def is_free_entry(price_bani: int) -> bool:
+    """True for an event whose ticket price is 0: no fee, no commission, no trial slot, no trial cap."""
+    return price_bani == 0
+
 # --- Flat fee per published event after the trial ---------------------------
-# EUR 10 for a small event, EUR 20 for a big one, converted at 5 RON per EUR.
-# "Big" means the event sells more than BIG_EVENT_MIN_CAPACITY tickets.
-# Both numbers are product decisions: change them here and the tests show the effect.
+# None since 2026-11-27: after the trial a venue pays only the commission (the closest competitor charges no
+# fixed fee either). The mechanism stays: set a small and a big fee here (in bani; "big" = capacity above
+# BIG_EVENT_MIN_CAPACITY) and the engine, the dashboard, the home page and the API docs pick them up.
 EUR_TO_BANI = 500
-FLAT_FEE_SMALL_BANI = 10 * EUR_TO_BANI  # 5,000 bani = 50 RON
-FLAT_FEE_BIG_BANI = 20 * EUR_TO_BANI    # 10,000 bani = 100 RON
+FLAT_FEE_SMALL_BANI = 0
+FLAT_FEE_BIG_BANI = 0
 BIG_EVENT_MIN_CAPACITY = 150
+
+
+def has_flat_fee() -> bool:
+    """True when published events pay a flat fee after the trial (the texts then show it)."""
+    return FLAT_FEE_SMALL_BANI > 0 or FLAT_FEE_BIG_BANI > 0
 
 # --- Buyer processing fee ---------------------------------------------------
 # 2% of the ticket subtotal plus 1.20 RON per order. The fixed part is per order,
@@ -41,11 +54,10 @@ class Band:
 
 # Commission bands by the venue's tickets sold in one calendar month.
 # Each band applies only to the tickets inside it, so there are no cliffs.
+# Since 2026-11-27 there is one band: 2% of every paid ticket, at least 0.30 RON, never more than the ticket price.
+# More bands (a volume discount) can be added here; the texts switch to the band table on their own.
 BANDS = (
-    Band(300, 300, 40),
-    Band(1000, 250, 35),
-    Band(3000, 200, 30),
-    Band(10**12, 150, 25),
+    Band(10**12, 200, 30),
 )
 
 
