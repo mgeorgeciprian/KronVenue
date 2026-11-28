@@ -285,6 +285,16 @@ footer.site {
   padding: var(--s6) 0 calc(var(--s6) + env(safe-area-inset-bottom));
 }
 footer.site .wrap { max-width: var(--wrap); }
+/* legal footer: the operator's details and the legal links, on every page (white-label sites included) */
+footer.site .legal-foot { margin-top: var(--s3); display: grid; gap: var(--s1); }
+footer.site .legal-foot p { margin: 0; }
+footer.site .legal-foot a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.legal-note a { text-decoration: underline; }
+/* legal documents: a readable column */
+.legal-doc { max-width: 72ch; }
+.legal-doc h2 { margin-top: var(--s6); font-size: var(--fs-lg, 1.15rem); }
+.legal-doc li { margin: var(--s1) 0; }
+.legal-doc ol ol, .legal-doc ul ul, .legal-doc ol ul, .legal-doc ul ol { margin-top: var(--s1); }
 
 /* ------------------------------------------------------------------ cards, notes, badges, pills */
 .card {

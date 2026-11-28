@@ -93,6 +93,22 @@ Scriptul se poate rula din nou oricând: nu schimbă secretul, nu șterge date �
 decât dacă îi dai `--mode`. Fișierul Caddy editat de tine (de exemplu parola de pilot) rămâne neatins cât timp
 domeniul e același. La final arată pașii următori.
 
+Apoi completezi datele firmei în `/etc/kronvenue/env`. Ele apar în subsolul fiecărei pagini și în textele legale. Valorile
+cu spații se pun între apostrofuri:
+
+```
+KRONVENUE_COMPANY_NAME='Firma Ta SRL'
+KRONVENUE_COMPANY_CUI=RO12345678
+KRONVENUE_COMPANY_REGCOM=J08/123/2020
+KRONVENUE_COMPANY_ADDRESS='Str. Exemplu 1, Brașov'
+KRONVENUE_COMPANY_EMAIL=contact@kronvenue.ro
+KRONVENUE_COMPANY_PHONE=+40700000000
+```
+
+```bash
+systemctl restart kronvenue
+```
+
 ## Pasul 5. Verificarea
 
 - Deschide `https://kronvenue.ro`. Certificatul apare în cel mult câteva minute după ce DNS-ul arată spre server.
@@ -283,6 +299,25 @@ rm -f /var/lib/kronvenue/kronvenue.sqlite-wal /var/lib/kronvenue/kronvenue.sqlit
 
 2. `bash /srv/kronvenue/deploy/setup.sh --domain kronvenue.ro --mode production`
 3. Verifici o plată reală mică, cu un card propriu, înainte de primul eveniment.
+
+## Textele legale
+
+Termenii (`/termeni`), politica de confidențialitate (`/confidentialitate`) și contractul cu localurile
+(`/contract-local`) sunt fișiere în `kronvenue/legal_texts/`. Acum sunt ciornele pentru avocat, iar fiecare pagină arată
+„Ciornă în curs de aprobare juridică”. Subsolul fiecărei pagini are datele firmei și linkurile legale, inclusiv ANPC.
+La plată, cumpărătorul vede trimiterea la termeni și la confidențialitate. În ghidul de pornire, localul bifează
+contractul, iar serverul păstrează versiunea acceptată și data.
+
+După aprobarea avocatului:
+
+1. Pui textul aprobat în fișierul `.ro.md` al documentului și schimbi antetul în `status: approved`, cu
+   `version: 1.0` și data. Datele firmei rămân scrise ca `{{company.name}}`, `{{company.cui}}` și așa mai departe:
+   se completează singure.
+2. Opțional, adaugi traducerea ca `.en.md`. Până atunci, pagina în engleză arată textul românesc, cu o notă.
+3. Trimiți schimbarea pe GitHub și rulezi actualizarea (pasul 13).
+
+O versiune nouă a contractului se cere doar localurilor noi. Localurile existente nu sunt încă rugate să accepte
+din nou: până se construiește asta, anunță-le pe email.
 
 ## Restaurarea dintr-un backup
 

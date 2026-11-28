@@ -15,7 +15,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import buyer, i18n, pricing  # noqa: F401  (importing buyer registers the buyer.* texts used below)
+from . import buyer, i18n, legal, pricing  # noqa: F401  (importing buyer registers the buyer.* texts used below)
 from . import whitelabel_text  # noqa: F401  (registers the wl.* texts: the dashboard links to the site settings page)
 from .i18n import MONTHS, tr
 
@@ -151,7 +151,7 @@ def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noin
 <main id="main" class="wrap" tabindex="-1">
 {body}
 </main>
-<footer class="site"><div class="wrap">{footer}</div></footer>
+<footer class="site"><div class="wrap">{footer}{legal.footer_html(lang)}</div></footer>
 {ext}{own}
 </body>
 </html>
@@ -310,8 +310,11 @@ def start_page(lang: str, payout: str = "iban") -> str:
 <section id="step1" class="card" data-step="1" aria-labelledby="s1-h">
   <h2 id="s1-h" tabindex="-1">{L(lang, 'wiz.s1_h')}</h2>
   <p class="muted">{L(lang, 'wiz.s1_p')}</p>
-  <form id="f-profile" novalidate>
+  <form id="f-profile" novalidate data-contract-version="{esc(legal.version('contract-local'))}">
     {s1}
+    <div class="field check" id="contract-wrap"><input id="contract_ack" type="checkbox" required>
+      <label for="contract_ack">{legal.wizard_ack(lang)}</label></div>
+    <p class="msg" id="contract_ack-msg" role="status"></p>
     <p class="error" id="err1" role="alert"></p>
     <button class="btn primary big" type="submit">{L(lang, 'wiz.next')}</button>
   </form>
@@ -485,6 +488,7 @@ def event_page(lang: str, ev: dict, *, on_sale_reason: str, test_mode: bool, sea
   {sum_block}
   {withdraw}
   <p class="error" id="buy-err" role="alert"></p>
+  <p class="hint legal-note" id="legal-note">{legal.checkout_notice(lang)}</p>
   <button class="btn primary big" type="submit" id="buy-btn">{label}</button>
   <div id="pay-test" class="card note" hidden>
     <p id="pay-instr"></p>

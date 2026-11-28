@@ -181,6 +181,11 @@
     if (busy) return;
     $('err1').textContent = '';
     if (!checkAll(['owner_email', 'name', 'address', 'city', 'capacity', 'company_tax_id'])) return;
+    var ack = $('contract_ack'), ackMsg = $('contract_ack-msg');
+    if (ack && !ack.checked) {   /* the venue contract and its data processing annex must be accepted */
+      ackMsg.textContent = t('legal.wiz_need'); ackMsg.className = 'msg bad'; ack.focus(); return;
+    }
+    if (ackMsg) { ackMsg.textContent = ''; ackMsg.className = 'msg'; }
     var form = ev.target;
     setBusy(form, true);
     var chain = Promise.resolve({ ok: true });
@@ -198,7 +203,14 @@
           name: $('name').value.trim(), address: $('address').value.trim(), city: $('city').value.trim(),
           capacity: parseInt($('capacity').value, 10), company_tax_id: $('company_tax_id').value.trim()
         }
-      }).then(function (r2) { if (!r2.ok) { fail('err1', r2); return null; } return r2.data; });
+      }).then(function (r2) {
+        if (!r2.ok) { fail('err1', r2); return null; }
+        if (!ack) return r2.data;
+        /* record which version of the contract the venue accepted, and when (kept by the server) */
+        return api('/api/venues/me/legal/accept', {
+          method: 'POST', auth: true, body: { document: 'contract-local', version: form.dataset.contractVersion }
+        }).then(function (r3) { if (!r3.ok) { fail('err1', r3); return null; } return r2.data; });
+      });
     }).then(function (v) {
       setBusy(form, false);
       if (!v) return;

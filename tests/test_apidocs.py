@@ -67,6 +67,8 @@ OTHER_EXTENSIONS = {
                            "to queue the CRM webhooks); tested in tests/test_admin.py",
     "kronvenue.ext_stripe": "the venue's Stripe sign-up for card payouts, used by the onboarding wizard (/start); only on "
                             "a server with Stripe keys, documented in docs/STRIPE.md; tested in tests/test_stripe.py",
+    "kronvenue.ext_legal": "the venue's acceptance of its contract, recorded by the onboarding wizard (/start), and the "
+                           "legal pages; not part of the ticketing API; tested in tests/test_legal.py",
 }
 # Modules whose buyer-facing routes are documented (ext_apidocs.EXT_OPS) and whose other /api/ routes are venue tools.
 # Every route of these modules under a BUYER_PREFIXES path must be in the OpenAPI file; the rest is allowed for the reason.
