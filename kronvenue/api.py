@@ -35,7 +35,7 @@ from email.utils import formatdate
 from pathlib import Path
 from urllib.parse import parse_qs
 
-from . import buyer, i18n, mailer, pages, payments, pricing, validation
+from . import buyer, i18n, mailer, pages, payments, pricing, stripe_connect, validation
 from .engine import EMAIL_RE, Engine, EngineError  # noqa: F401  (EMAIL_RE: kept importable from here)
 
 log = logging.getLogger("kronvenue")
@@ -257,9 +257,13 @@ class App:
         self.env = env if env is not None else os.environ
         self.base_url = (base_url or self.env.get("KRONVENUE_BASE_URL") or "http://127.0.0.1:8000").rstrip("/")
         self.outbox = Path(outbox_dir or self.env.get("KRONVENUE_OUTBOX") or "kronvenue-outbox")
+        if provider is None and self.env.get("STRIPE_SECRET_KEY"):
+            # real card payments: Stripe Connect direct charges (test keys in pilot, live keys in production)
+            provider = stripe_connect.from_env(self.env, engine.db_path, self.base_url, engine.platform_fee_estimate)
         if provider is None and self.env.get("KRONVENUE_ENV") == "test":
             provider = payments.FakeProvider()
         self.provider = provider
+        self.webhook_hooks: list = []  # callables (parsed webhook event) run after each verified webhook (ext_stripe)
         lim = {"venue_create": (10, 3600), "login_fail": (10, 600), "auth_fail": (20, 600),
                "invite_fail": (10, 600), "checkout": (60, 600)}
         lim.update(limits or {})
@@ -280,7 +284,7 @@ class App:
     # Handlers have the same signature as the built-in ones: handler(req, *regex_groups) -> Response.
     # Extensions own their own tables (created lazily by the module) and call only documented Engine methods.
     EXTENSIONS = ("ext_seating", "ext_buyer", "ext_pos", "ext_sites", "ext_posters", "ext_apidocs", "ext_wallet", "ext_hall",
-                  "ext_bundles", "ext_stations", "ext_directory", "ext_admin", "ext_prices", "ext_members",
+                  "ext_bundles", "ext_stations", "ext_directory", "ext_admin", "ext_prices", "ext_members", "ext_stripe",
                   "ext_consent")  # ext_consent last: it wraps every checkout handler
 
     def _load_extensions(self) -> None:
@@ -610,7 +614,8 @@ class App:
         return self.page(req, pages.landing(req.lang, events))
 
     def page_start(self, req):
-        return self.page(req, pages.start_page(req.lang), private=True)
+        payout = "stripe" if getattr(self.provider, "name", "") == "stripe" else "iban"
+        return self.page(req, pages.start_page(req.lang, payout=payout), private=True)
 
     def page_dashboard(self, req):
         return self.page(req, pages.dashboard_page(req.lang), private=True)
@@ -859,18 +864,40 @@ class App:
             self.save_email(order["id"], req.lang)
             order = self.engine.get_order(order["id"])
         elif order["status"] == "pending":
-            if self.provider is None:
-                raise ApiError(503, "payments_unavailable", "api.no_payments")
-            payment = dict(self.provider.create_checkout(order))
-            payment["test_mode"] = self.test_mode()
+            payment = self.start_payment(order)
         return json_response(self.order_view(order, payment=payment, event=self._event_summary(ev)))
+
+    def start_payment(self, order: dict) -> dict:
+        """The payment provider's checkout for a pending order (every checkout route calls this). When it cannot start,
+        the order is cancelled at once, so its tickets and seats go back on sale, and the buyer gets a 503."""
+        if self.provider is None:
+            self._cancel_quietly(order["id"])
+            raise ApiError(503, "payments_unavailable", "api.no_payments")
+        try:
+            payment = dict(self.provider.create_checkout(order))
+        except stripe_connect.NotReady:
+            self._cancel_quietly(order["id"])
+            raise ApiError(503, "payments_unavailable", "api.no_payments_venue") from None
+        except stripe_connect.StripeError as e:
+            log.error("checkout with %s failed: %s %s", self.provider.name, e.status, e.code)
+            self._cancel_quietly(order["id"])
+            raise ApiError(503, "payments_unavailable", "api.no_payments") from None
+        payment["test_mode"] = self.test_mode()
+        return payment
+
+    def _cancel_quietly(self, order_id: str) -> None:
+        try:
+            self.engine.cancel_order(order_id)
+        except EngineError:
+            pass
 
     @staticmethod
     def _event_summary(ev: dict) -> dict:
         return {"id": ev["id"], "title": ev["title"], "starts_at": ev["starts_at"]}
 
     def api_test_payment(self, req, order_id):
-        if not self.test_mode():
+        # only the fake provider: with real (even test) Stripe keys an order is paid on Stripe, never by this route
+        if not self.test_mode() or not isinstance(self.provider, payments.FakeProvider):
             raise ApiError(404, "not_found", "api.nf_route")
         self.engine.get_order(order_id)  # 404 if unknown
         self.engine.confirm_paid(f"test-{order_id}", order_id, f"test-{order_id}")
@@ -890,6 +917,8 @@ class App:
             self.engine.confirm_paid(evt["psp_event_id"], evt["order_id"], evt["psp_ref"],
                                      amount_bani=evt.get("amount_bani"))
             self.save_email(evt["order_id"])
+        for hook in self.webhook_hooks:
+            hook(evt)
         return json_response({"ok": True})
 
     def api_order(self, req, order_id):

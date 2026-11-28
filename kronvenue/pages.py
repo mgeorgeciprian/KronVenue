@@ -259,7 +259,21 @@ def _field(lang: str, fid: str, label_key: str, *, type_: str = "text", hint_key
             f'{hint}<p class="msg" id="{fid}-msg" role="status"></p>{after}</div>')
 
 
-def start_page(lang: str) -> str:
+def start_page(lang: str, payout: str = "iban") -> str:
+    """The onboarding wizard. `payout` is "stripe" when the server takes cards through Stripe Connect (step 2 then sends
+    the venue to Stripe's sign-up instead of asking for an IBAN)."""
+    if payout == "stripe":
+        step2 = f"""<p>{L(lang, 'wiz.stripe_p')}</p>
+  <p class="muted" id="stripe-state" role="status"></p>
+  <p class="error" id="err2" role="alert"></p>
+  <button class="btn primary big" type="button" id="stripe-go">{L(lang, 'wiz.stripe_btn')}</button>
+  <button class="btn" type="button" id="stripe-check" hidden>{L(lang, 'wiz.stripe_check')}</button>"""
+    else:
+        step2 = f"""<form id="f-payout" novalidate>
+    {_field(lang, 'iban', 'wiz.f_iban', hint_key='wiz.f_iban_hint', extra='autocapitalize="characters" autocomplete="off" maxlength="42" required')}
+    <p class="error" id="err2" role="alert"></p>
+    <button class="btn primary big" type="submit">{L(lang, 'wiz.next')}</button>
+  </form>"""
     steps = "".join(
         f'<li data-step="{i}"><span class="n">{i}</span> {L(lang, k)}</li>'
         for i, k in ((1, "wiz.s1"), (2, "wiz.s2"), (3, "wiz.s3"), (4, "wiz.s4")))
@@ -283,7 +297,7 @@ def start_page(lang: str) -> str:
     ])
     body = f"""
 <h1>{L(lang, 'wiz.title')}</h1>
-<div id="wizard" data-free-events="{pricing.FREE_EVENTS}" data-free-max="{pricing.FREE_EVENT_MAX_TICKETS}">
+<div id="wizard" data-free-events="{pricing.FREE_EVENTS}" data-free-max="{pricing.FREE_EVENT_MAX_TICKETS}" data-payout="{payout}">
 <ol class="steps" aria-label="{L(lang, 'wiz.progress')}">{steps}</ol>
 
 <section id="keybox" class="card note" hidden aria-labelledby="keybox-h">
@@ -311,12 +325,8 @@ def start_page(lang: str) -> str:
 </section>
 
 <section id="step2" class="card" data-step="2" aria-labelledby="s2-h" hidden>
-  <h2 id="s2-h" tabindex="-1">{L(lang, 'wiz.s2_h')}</h2>
-  <form id="f-payout" novalidate>
-    {_field(lang, 'iban', 'wiz.f_iban', hint_key='wiz.f_iban_hint', extra='autocapitalize="characters" autocomplete="off" maxlength="42" required')}
-    <p class="error" id="err2" role="alert"></p>
-    <button class="btn primary big" type="submit">{L(lang, 'wiz.next')}</button>
-  </form>
+  <h2 id="s2-h" tabindex="-1">{L(lang, 'wiz.s2_stripe_h' if payout == 'stripe' else 'wiz.s2_h')}</h2>
+  {step2}
 </section>
 
 <dialog id="welcome" aria-labelledby="welcome-h">

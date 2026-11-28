@@ -108,6 +108,17 @@ RO = {
     "wiz.s1": "Locația", "wiz.s2": "Plăți", "wiz.s3": "Bun venit", "wiz.s4": "Primul eveniment",
     "wiz.s1_h": "Profilul locației", "wiz.s1_p": "Salvăm fiecare pas. Poți continua mai târziu cu aceeași cheie.",
     "wiz.s2_h": "Plata către tine (mod test)",
+    "wiz.s2_stripe_h": "Plățile cu cardul (Stripe)",
+    "wiz.stripe_p": "Banii din bilete ajung direct în contul Stripe al localului. Stripe îți cere datele firmei și contul "
+                    "bancar, apoi te aduce înapoi aici. KronVenue își reține doar comisionul și taxa de procesare; "
+                    "taxele Stripe le plătește KronVenue.",
+    "wiz.stripe_btn": "Conectează contul Stripe",
+    "wiz.stripe_check": "Am terminat, verifică din nou",
+    "js.stripe_wait": "Te ducem la Stripe…",
+    "js.stripe_checking": "Verificăm contul Stripe…",
+    "js.stripe_pending": "Stripe încă verifică datele sau mai cere câteva informații. Continuă cu butonul „Conectează "
+                         "contul Stripe”.",
+    "js.stripe_ready": "Contul Stripe e gata: localul poate primi plăți cu cardul.",
     "wiz.f_email": "Email proprietar", "wiz.f_name": "Numele locației", "wiz.f_address": "Adresa",
     "wiz.f_city": "Orașul", "wiz.f_capacity": "Capacitate (persoane)", "wiz.f_tax": "CUI / cod fiscal",
     "wiz.f_tax_hint": "Exemplu: RO12345678", "wiz.f_iban": "Cont IBAN pentru încasări",
@@ -174,6 +185,8 @@ RO = {
     "api.too_large": "Cererea este prea mare.", "api.method": "Metodă nepermisă pentru această adresă.",
     "api.server": "Eroare pe server. Încearcă din nou.", "api.login_failed": "Eveniment sau cod de ușă invalid.",
     "api.no_payments": "Plățile nu sunt configurate încă pe acest server.",
+    "api.no_payments_venue": "Acest local nu poate primi încă plăți cu cardul. Încearcă mai târziu.",
+    "api.stripe_unavailable": "Stripe nu răspunde acum. Încearcă din nou peste un minut.",
     "api.bad_signature": "Semnătură invalidă.", "api.bad_payload": "Conținut invalid.",
     "api.v_email": "Introdu o adresă de email validă.", "api.v_qty": "Numărul de bilete trebuie să fie între 1 și 10.",
     "api.v_idem": "Cheia de idempotență trebuie să aibă între 8 și 128 de caractere (litere, cifre, - _ . :).",
@@ -285,6 +298,17 @@ EN = {
     "wiz.s1": "Venue", "wiz.s2": "Payout", "wiz.s3": "Welcome", "wiz.s4": "First event",
     "wiz.s1_h": "Venue profile", "wiz.s1_p": "Every step is saved. You can continue later with the same key.",
     "wiz.s2_h": "Payout to you (test mode)",
+    "wiz.s2_stripe_h": "Card payments (Stripe)",
+    "wiz.stripe_p": "Ticket money goes straight to the venue's own Stripe account. Stripe asks for the company details and "
+                    "the bank account, then sends you back here. KronVenue keeps only its commission and the processing "
+                    "fee; KronVenue pays Stripe's fees.",
+    "wiz.stripe_btn": "Connect the Stripe account",
+    "wiz.stripe_check": "I am done, check again",
+    "js.stripe_wait": "Taking you to Stripe…",
+    "js.stripe_checking": "Checking the Stripe account…",
+    "js.stripe_pending": "Stripe is still checking the details or needs a little more information. Continue with "
+                         "\"Connect the Stripe account\".",
+    "js.stripe_ready": "The Stripe account is ready: the venue can take card payments.",
     "wiz.f_email": "Owner email", "wiz.f_name": "Venue name", "wiz.f_address": "Address",
     "wiz.f_city": "City", "wiz.f_capacity": "Capacity (people)", "wiz.f_tax": "Company tax ID",
     "wiz.f_tax_hint": "Example: RO12345678", "wiz.f_iban": "IBAN for payouts",
@@ -348,6 +372,8 @@ EN = {
     "api.too_large": "The request is too large.", "api.method": "Method not allowed for this address.",
     "api.server": "Server error. Try again.", "api.login_failed": "Invalid event or door code.",
     "api.no_payments": "Payments are not configured on this server yet.",
+    "api.no_payments_venue": "This venue cannot take card payments yet. Please try again later.",
+    "api.stripe_unavailable": "Stripe is not answering right now. Please try again in a minute.",
     "api.bad_signature": "Invalid signature.", "api.bad_payload": "Invalid payload.",
     "api.v_email": "Enter a valid email address.", "api.v_qty": "The ticket count must be between 1 and 10.",
     "api.v_idem": "The idempotency key must be 8 to 128 characters (letters, digits, - _ . :).",

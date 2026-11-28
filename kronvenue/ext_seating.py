@@ -685,10 +685,7 @@ class Seating:
             app.save_email(order["id"], req.lang)
             order = self.engine.get_order(order["id"])
         elif order["status"] == "pending":
-            if app.provider is None:
-                raise ApiError(503, "payments_unavailable", "api.no_payments")
-            payment = dict(app.provider.create_checkout(order))
-            payment["test_mode"] = app.test_mode()
+            payment = app.start_payment(order)
         view = app.order_view(order, payment=payment, event=app._event_summary(ev))
         return json_response(self.decorate(view, order))
 

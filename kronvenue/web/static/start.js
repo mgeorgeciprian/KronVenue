@@ -4,6 +4,7 @@
   var KV = window.KV, t = KV.t, $ = KV.$, api = KV.api;
   var wiz = $('wizard');
   var FREE_MAX = parseInt(wiz.dataset.freeMax, 10);
+  var PAYOUT = wiz.dataset.payout || 'iban';   /* 'stripe': step 2 is Stripe's hosted sign-up, not an IBAN */
   var venue = null;
   var pendingEvent = null; // created but not yet published (retry publishes only)
   var busy = false;
@@ -109,6 +110,7 @@
   }
   Object.keys(validators).forEach(function (id) {
     var el = $(id);
+    if (!el) return;   /* the IBAN field is not on the page when payouts go through Stripe */
     el.addEventListener('input', function () { check(id); });
     el.addEventListener('blur', function () { if (el.value) check(id); });
   });
@@ -214,7 +216,7 @@
     resume();
   });
 
-  $('f-payout').addEventListener('submit', function (ev) {
+  if ($('f-payout')) $('f-payout').addEventListener('submit', function (ev) {
     ev.preventDefault();
     if (busy) return;
     $('err2').textContent = '';
@@ -229,6 +231,37 @@
         if (venue.onboarding === 'active') show(3); else show(1);
       });
   });
+
+  /* ---- Stripe: the venue signs up on Stripe's own pages and comes back to /start?stripe=return ---- */
+  function checkStripe() {
+    $('stripe-state').textContent = t('js.stripe_checking');
+    return api('/api/venues/me/stripe', { auth: true }).then(function (r) {
+      if (!r.ok) { $('stripe-state').textContent = ''; show(2); fail('err2', r); return; }
+      var s = r.data;
+      venue = s.venue;
+      if (s.charges_enabled) { $('stripe-state').textContent = t('js.stripe_ready'); route(venue); return; }
+      if (venue.onboarding === 'draft') { route(venue); return; }
+      show(2);
+      $('stripe-state').textContent = s.connected ? t('js.stripe_pending') : '';
+      $('stripe-check').hidden = !s.connected;
+    });
+  }
+  if (PAYOUT === 'stripe') {
+    $('stripe-go').addEventListener('click', function () {
+      if (busy) return;
+      var b = $('stripe-go');
+      $('err2').textContent = '';
+      busy = true; KV.busy(b, true);
+      $('stripe-state').textContent = t('js.stripe_wait');
+      api('/api/venues/me/stripe/onboard', { method: 'POST', auth: true, body: {} }).then(function (r) {
+        var url = r.ok && r.data ? r.data.url : null;
+        if (typeof url === 'string' && url.indexOf('https://') === 0) { location.href = url; return; }
+        busy = false; KV.busy(b, false); $('stripe-state').textContent = '';
+        fail('err2', r);
+      });
+    });
+    $('stripe-check').addEventListener('click', function () { checkStripe(); });
+  }
 
   $('welcome-ok').addEventListener('click', function () { KV.store.set('kv_welcome', '1'); show(4); });
   $('welcome').addEventListener('cancel', function (e) { e.preventDefault(); });
@@ -285,6 +318,15 @@
     api('/api/venues/me', { auth: true }).then(function (r) {
       if (r.status === 401) { KV.store.del(KV.KEY); $('owner-wrap').hidden = false; $('err1').textContent = t('js.key_bad'); show(1); return; }
       if (!r.ok) { $('err1').textContent = KV.errMsg(r); show(1); return; }
+      if (PAYOUT === 'stripe' && /[?&]stripe=/.test(location.search)) {
+        if (window.history && history.replaceState) {   /* drop ?stripe=..., keep the rest (the language) */
+          var q = location.search.replace(/([?&])stripe=[^&]*(&|$)/, function (m, a, b) { return b ? a : ''; });
+          history.replaceState(null, '', location.pathname + (q === '?' ? '' : q));
+        }
+        venue = r.data; fillProfile(r.data); $('owner-wrap').hidden = true;
+        checkStripe();
+        return;
+      }
       route(r.data);
     });
   }

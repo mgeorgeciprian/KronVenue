@@ -26,8 +26,8 @@ citește încă `DATABASE_URL`. La volumul de la lansare, SQLite cu backup zilni
   pleacă doar dacă ai configurat SMTP (pasul 8); altfel rămân în `/var/lib/kronvenue/outbox`. E pentru demonstrații la
   localuri și pentru testarea scannerului pe telefoane reale (camera merge doar pe HTTPS). **Nu vinde bilete reale în
   modul pilot.**
-- **production**: modul real. Evenimentele gratuite merg; plata cu cardul răspunde „plăți indisponibile” până când
-  conectăm procesatorul ales. Treci aici doar după ce plățile sunt legate și emailurile pleacă (pasul 13).
+- **production**: modul real. Evenimentele gratuite merg; plata cu cardul merge după ce pui cheile Stripe (pasul 9),
+  altfel răspunde „plăți indisponibile”. Treci aici doar după ce plata de probă a mers și emailurile pleacă (pasul 14).
 
 ## Pasul 1. Serverul
 
@@ -191,7 +191,45 @@ journalctl -u kronvenue-mail -n 20 --no-pager
 Conexiunea e mereu criptată (STARTTLS pe portul 587 sau SSL pe 465) și certificatul serverului e verificat. Parola nu
 apare în jurnale, iar jurnalele numesc fișierele, nu adresele cumpărătorilor.
 
-## Pasul 9. Contul de superuser și CRM-ul
+## Pasul 9. Plățile cu cardul (Stripe)
+
+Banii din bilete ajung direct în contul Stripe al fiecărui local, iar KronVenue își ia automat comisionul și taxa de
+procesare la fiecare plată. Taxele Stripe le plătește KronVenue. Detaliile tehnice sunt în `docs/STRIPE.md`.
+
+1. Fă contul Stripe al firmei tale pe [stripe.com](https://stripe.com) și activează **Connect** (platformă care
+   încasează pentru alții). La Connect pune numele, logoul și culoarea KronVenue: localurile le văd când își fac contul.
+2. Începe în **modul de test** al Stripe. La *Developers → API keys* copiezi cheia secretă `sk_test_...`.
+3. La *Developers → Webhooks* adaugi un endpoint:
+   - adresa `https://kronvenue.ro/api/webhooks/payments`;
+   - evenimente de la **conturile conectate** (Connected accounts);
+   - evenimentele `checkout.session.completed`, `checkout.session.async_payment_succeeded` și `account.updated`.
+
+   Copiezi „Signing secret”, care începe cu `whsec_`.
+4. În `/etc/kronvenue/env` completezi, apoi repornești aplicația:
+
+```
+STRIPE_SECRET_KEY=sk_test_...
+STRIPE_WEBHOOK_SECRET=whsec_...
+```
+
+```bash
+systemctl restart kronvenue
+```
+
+5. Proba, în modul pilot:
+   - în ghidul de pornire, la pasul 2, apeși „Conectează contul Stripe” și completezi formularul Stripe cu datele de
+     test pe care ți le arată Stripe;
+   - creezi un eveniment cu plată și cumperi un bilet cu cardul de test `4242 4242 4242 4242` (orice dată viitoare,
+     orice cod);
+   - trebuie să ajungi pe pagina biletului și să primești emailul; în Stripe vezi plata în contul localului și taxa
+     ta („application fee”).
+6. Pentru lansare repeți pașii 2–4 în **modul live** al Stripe (`sk_live_...` și un endpoint live, cu secretul lui),
+   apoi treci serverul în producție (pasul 14).
+
+De știut: în varianta asta, chargeback-urile (plăți contestate de cumpărători) sunt în răspunderea KronVenue în fața
+Stripe. Contractul cu localul trebuie să-ți permită să le recuperezi. Rambursările se fac deocamdată din panoul Stripe.
+
+## Pasul 10. Contul de superuser și CRM-ul
 
 Comenzile din `docs/ADMIN-API.md` se rulează pe server prin `deploy/kv`, care pornește scriptul ca utilizatorul
 aplicației, cu setările ei:
@@ -203,12 +241,12 @@ bash /srv/kronvenue/deploy/kv scripts/admin.py create-superuser --email adresa-t
 Tokenul pentru Nova Kronsoft îl creezi la fel (`create-token`, vezi `docs/ADMIN-API.md`). Tokenul apare o singură
 dată: îl pui direct în setările CRM-ului, nu îl trimiți pe chat sau pe email.
 
-## Pasul 10. Monitorizarea
+## Pasul 11. Monitorizarea
 
 Un serviciu gratuit de tip „uptime monitor” (de exemplu UptimeRobot) care verifică `https://kronvenue.ro/healthz` la
 5 minute și îți trimite email dacă nu răspunde. `/healthz` verifică și baza de date: răspunde 503 dacă ea nu merge.
 
-## Pasul 11. Funcții opționale
+## Pasul 12. Funcții opționale
 
 Sunt instalate, dar oprite până le pornești:
 
@@ -221,7 +259,7 @@ Sunt instalate, dar oprite până le pornești:
 
 După ce schimbi `/etc/kronvenue/env`: `systemctl restart kronvenue`.
 
-## Pasul 12. Actualizarea la cea mai nouă versiune
+## Pasul 13. Actualizarea la cea mai nouă versiune
 
 ```bash
 bash /srv/kronvenue/deploy/update.sh
@@ -230,9 +268,9 @@ bash /srv/kronvenue/deploy/update.sh
 Face întâi un backup, apoi aduce codul de pe GitHub, repornește aplicația și verifică `/healthz`. Dacă ceva nu merge,
 afișează comanda de revenire la versiunea anterioară.
 
-## Pasul 13. Trecerea din pilot în producție
+## Pasul 14. Trecerea din pilot în producție
 
-Doar după ce procesatorul de plăți e conectat în cod și emailurile pleacă (pasul 8):
+Doar după ce plata de probă cu Stripe a mers (pasul 9) și emailurile pleacă (pasul 8):
 
 1. Decide dacă păstrezi datele din pilot. Comenzile de test rămân în baza de date. Pentru un început curat
    (localurile și evenimentele din pilot se pierd odată cu ea):
@@ -262,7 +300,9 @@ Pe un server nou: pașii 1–4, apoi restaurarea, cu **același** `TICKET_MASTER
 
 ## Ce nu face încă kitul
 
-- Plăți reale: așteaptă alegerea procesatorului.
+- Plăți prin Netopia sau PayU: plățile sunt gata pentru Stripe (pasul 9); alt procesator înseamnă un alt fișier de
+  cod, `kronvenue/payments.py` descrie ce trebuie să facă.
+- Rambursări din aplicație: deocamdată se fac din panoul Stripe.
 - SMS-uri: așteaptă alegerea furnizorului de SMS.
 - Domenii proprii pentru site-urile white-label (`bilete.localul-meu.ro`): Caddy are nevoie de o verificare a
   domeniului din aplicație, care nu e construită (verificarea DNS e încă un stub).

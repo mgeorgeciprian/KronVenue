@@ -651,27 +651,7 @@ class Engine:
                     c.execute("UPDATE orders SET status = ?, psp_ref = ? WHERE id = ?",
                               ("refund_due", psp_ref, order["id"]))
                     return []
-            start, end = self._month_bounds(now)
-            sold_month = c.execute(
-                "SELECT COALESCE(SUM(o.qty), 0) FROM orders o JOIN events e ON e.id = o.event_id "
-                "WHERE e.venue_id = ? AND o.status = 'paid' AND o.subtotal_bani > 0 "
-                "AND e.tier <> 'free_trial' AND o.paid_at >= ? AND o.paid_at < ?",
-                (ev["venue_id"], start, end)).fetchone()[0]
-            seat_prices = [s["price_bani"] for s in self._order_seats(c, order["id"])]
-            # bundles: commission on the TICKET PART only, one price per ticket (merch and consumption carry none)
-            ticket_prices = self.lines.commission_prices(c, order["id"]) if self.lines is not None else None
-            # price cards: the real price of every ticket as sold (category, member price, seat surcharge)
-            card_prices = self.prices.commission_prices(c, order["id"]) if self.prices is not None else None
-            if ev["tier"] == "free_trial":
-                commission = 0
-            elif card_prices is not None:
-                commission = pricing.commission_for_prices(sold_month, card_prices)
-            elif ticket_prices is not None:
-                commission = pricing.commission_for_prices(sold_month, ticket_prices)
-            elif seat_prices:  # reserved seating: each ticket pays commission on its own seat price
-                commission = pricing.commission_for_prices(sold_month, seat_prices)
-            else:
-                commission = pricing.commission(sold_month, order["qty"], ev["price_bani"])
+            commission = self._order_commission(c, order, ev, now)
             try:
                 c.execute("UPDATE orders SET status='paid', commission_bani=?, psp_ref=?, paid_at=? WHERE id=?",
                           (commission, psp_ref, _iso(now), order["id"]))
@@ -680,6 +660,41 @@ class Engine:
             self._issue_tickets(c, order["id"], ev["id"], order["qty"])
             self._on_paid(c, order["id"], ev["id"], _iso(now))
             return self._ticket_dicts(c, order["id"])
+
+    def _order_commission(self, c, order, ev, now: datetime) -> int:
+        """The venue's commission on `order` if it were paid now (runs inside a transaction)."""
+        if ev["tier"] == "free_trial":
+            return 0
+        start, end = self._month_bounds(now)
+        sold_month = c.execute(
+            "SELECT COALESCE(SUM(o.qty), 0) FROM orders o JOIN events e ON e.id = o.event_id "
+            "WHERE e.venue_id = ? AND o.status = 'paid' AND o.subtotal_bani > 0 "
+            "AND e.tier <> 'free_trial' AND o.paid_at >= ? AND o.paid_at < ?",
+            (ev["venue_id"], start, end)).fetchone()[0]
+        seat_prices = [s["price_bani"] for s in self._order_seats(c, order["id"])]
+        # bundles: commission on the TICKET PART only, one price per ticket (merch and consumption carry none)
+        ticket_prices = self.lines.commission_prices(c, order["id"]) if self.lines is not None else None
+        # price cards: the real price of every ticket as sold (category, member price, seat surcharge)
+        card_prices = self.prices.commission_prices(c, order["id"]) if self.prices is not None else None
+        if card_prices is not None:
+            return pricing.commission_for_prices(sold_month, card_prices)
+        if ticket_prices is not None:
+            return pricing.commission_for_prices(sold_month, ticket_prices)
+        if seat_prices:  # reserved seating: each ticket pays commission on its own seat price
+            return pricing.commission_for_prices(sold_month, seat_prices)
+        return pricing.commission(sold_month, order["qty"], ev["price_bani"])
+
+    def platform_fee_estimate(self, order_id) -> int:
+        """What the platform keeps from an unpaid order if it is paid now: the buyer fee plus the venue's commission.
+        A card provider that splits the payment (Stripe Connect) takes this as its application fee at checkout; the
+        commission written when the payment is confirmed is computed the same way (with one commission band, as today,
+        the two are always equal)."""
+        with self._tx() as c:
+            order = c.execute("SELECT * FROM orders WHERE id = ?", (str(order_id),)).fetchone()
+            if order is None:
+                raise EngineError("not_found", "order not found")
+            ev = self._event_row(c, order["event_id"])
+            return int(order["buyer_fee_bani"]) + self._order_commission(c, order, ev, self._now())
 
     def _release_stale(self, c, now_s: str, event_id: str | None = None) -> int:
         """Expire unpaid orders whose hold ran out and give their stock back (runs inside a transaction)."""

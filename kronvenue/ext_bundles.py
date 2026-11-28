@@ -887,8 +887,7 @@ class Bundles:
             app.save_email(order["id"], req.lang)
             order = self.engine.get_order(order["id"])
         elif order["status"] == "pending":
-            payment = dict(app.provider.create_checkout(order))
-            payment["test_mode"] = app.test_mode()
+            payment = app.start_payment(order)
         view = app.order_view(order, payment=payment, event=app._event_summary(ev))
         view["lines"] = self.line_texts(order.get("lines", []), req.lang)
         if need is not None:
