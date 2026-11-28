@@ -143,7 +143,7 @@ STR_RO = {
     "site.err_slug_taken": "Această adresă este deja folosită. Alege alta.",
     "site.v_required": "{field} este obligatoriu.",
     "site.v_text": "{field}: cel mult {n} de caractere, fără caractere de control.",
-    "site.v_color": "{field}: folosește formatul #rrggbb, de exemplu #00f5ad.",
+    "site.v_color": "{field}: folosește formatul #rrggbb, de exemplu #ffb23e.",
     "site.v_url": "{field}: trebuie să fie un link https:// către site-ul potrivit.",
     "site.v_email": "Emailul de contact nu este valid.",
     "site.v_phone": "Telefonul nu este valid. Exemplu: +40 722 123 456.",
@@ -197,7 +197,7 @@ STR_EN = {
     "site.err_slug_taken": "This address is already taken. Choose another.",
     "site.v_required": "{field} is required.",
     "site.v_text": "{field}: at most {n} characters, no control characters.",
-    "site.v_color": "{field}: use the #rrggbb format, for example #00f5ad.",
+    "site.v_color": "{field}: use the #rrggbb format, for example #ffb23e.",
     "site.v_url": "{field}: must be an https:// link to the matching site.",
     "site.v_email": "The contact email is not valid.",
     "site.v_phone": "The phone number is not valid. Example: +40 722 123 456.",
@@ -222,8 +222,8 @@ i18n.register("site.", STR_RO, STR_EN)
 
 # --------------------------------------------------------------------------- limits and rules
 
-DEFAULT_ACCENT = "#00f5ad"       # KronVenue neon mint
-DEFAULT_BACKGROUND = "#1e252b"   # KronVenue charcoal
+DEFAULT_ACCENT = "#ffb23e"       # KronVenue stage amber
+DEFAULT_BACKGROUND = "#211a14"   # KronVenue warm charcoal
 NAME_MAX, LOGO_MAX, TAGLINE_MAX, ABOUT_MAX, URL_MAX = 80, 40, 140, 2000, 200
 MAX_EVENTS = 100                  # events shown on a site and listed in its sitemap
 PAGE_CACHE = "public, max-age=60"
@@ -591,10 +591,10 @@ def theme_hash(css: str) -> str:
 
 # The app.css tokens a venue's colours are checked against, in the light and the dark theme of the buyer pages. They are
 # copies of kronvenue/web/static/app.css (tests/test_whitelabel.py reads that file and compares).
-APP_LIGHT = {"--bg": "#e9eef1", "--card": "#ffffff", "--card-2": "#f2f5f7", "--fg": "#1e252b", "--muted": "#4a5863",
-             "--line": "#d0d9df", "--line-strong": "#7b8a96", "--focus": "#1a5fd1"}
-APP_DARK = {"--bg": "#12171b", "--card": "#1b2227", "--card-2": "#161c21", "--fg": "#e9eff2", "--muted": "#a9b6be",
-            "--line": "#2d3841", "--line-strong": "#6b7a86", "--focus": "#8cc4ff"}
+APP_LIGHT = {"--bg": "#f4efe8", "--card": "#ffffff", "--card-2": "#f8f4ee", "--fg": "#241c15", "--muted": "#5e5246",
+             "--line": "#e2d8cc", "--line-strong": "#8d7e6e", "--focus": "#1a5fd1", "--ok": "#2d6a36"}
+APP_DARK = {"--bg": "#16110c", "--card": "#211a13", "--card-2": "#1b150f", "--fg": "#f3ebe2", "--muted": "#c2b4a5",
+            "--line": "#3a2f24", "--line-strong": "#7f705f", "--focus": "#8cc4ff", "--ok": "#8fd19a"}
 
 LOGO_MIN_SIDE, LOGO_MAX_SIDE = 64, 2000
 LOGO_MAX_BYTES = 1024 * 1024
@@ -627,7 +627,7 @@ def app_palette(background: str, accent: str) -> dict:
     ink_fg, surface = ink["fg"], ink["surface"]
     bad = "#ff9a92" if luminance(ink_fg) > luminance(bg) else "#b3261e"    # app.css error reds for dark / light ink
     common = {
-        "--mint": ac, "--mint-hover": hover, "--mint-press": press, "--on-mint": on,
+        "--accent": ac, "--accent-hover": hover, "--accent-press": press, "--on-accent": on,
         "--ink-bg": bg, "--ink-fg": ink_fg, "--ink-muted": ink["muted"], "--ink-line": ink["line"],
         "--ink-line-strong": ensure_contrast(mix(bg, ink_fg, 0.45), (bg,), 3.0, ink_fg),
         "--ink-edge": mix(bg, ink_fg, 0.15), "--ink-wash": surface,
@@ -637,9 +637,9 @@ def app_palette(background: str, accent: str) -> dict:
     for name, base in (("light", APP_LIGHT), ("dark", APP_DARK)):
         wash = _wash(base["--card"], ac, base["--fg"], base["--muted"])
         modes[name] = {
-            "--green": ensure_contrast(ac, (base["--bg"], base["--card"], base["--card-2"], wash), 4.5, base["--fg"]),
-            "--mint-wash": wash, "--mint-line": mix(wash, ac, 0.45),
-            "--mint-edge": ensure_contrast(ac, (base["--bg"], base["--card"]), 3.0, base["--fg"]),
+            "--accent-text": ensure_contrast(ac, (base["--bg"], base["--card"], base["--card-2"], wash), 4.5, base["--fg"]),
+            "--accent-wash": wash, "--accent-line": mix(wash, ac, 0.45),
+            "--accent-edge": ensure_contrast(ac, (base["--bg"], base["--card"]), 3.0, base["--fg"]),
         }
     return {"background": bg, "accent": ac, "common": common, "light": modes["light"], "dark": modes["dark"]}
 
@@ -1365,7 +1365,7 @@ class Sites:
         modes = {}
         for name, base in (("light", APP_LIGHT), ("dark", APP_DARK)):
             v = {**base, **common, **p[name]}
-            v.update({"--link": v["--green"], "--ok": v["--green"], "--stub-bg": v["--mint"], "--stub-fg": v["--on-mint"]})
+            v.update({"--link": v["--accent-text"], "--stub-bg": v["--accent"], "--stub-fg": v["--on-accent"]})
             modes[name] = v
         checks = []
 
@@ -1392,14 +1392,14 @@ class Sites:
                            "min": minimum, "ok": ratio >= minimum, "adjusted": adjusted, "note": note})
 
         text_check("header", common["--ink-fg"], bg)
-        text_check("button", common["--on-mint"], ac)
+        text_check("button", common["--on-accent"], ac)
         for mode, base in (("light", APP_LIGHT), ("dark", APP_DARK)):
             v = p[mode]
-            accent_check(f"link_{mode}", v["--green"], (base["--bg"], base["--card"], base["--card-2"], v["--mint-wash"]),
+            accent_check(f"link_{mode}", v["--accent-text"], (base["--bg"], base["--card"], base["--card-2"], v["--accent-wash"]),
                          4.5, True)
         accent_check("ink_link", common["--wl-ink-link"], (bg, common["--ink-wash"]), 4.5, False)
         for mode, base in (("light", APP_LIGHT), ("dark", APP_DARK)):
-            accent_check(f"edge_{mode}", p[mode]["--mint-edge"], (base["--bg"], base["--card"]), 3.0, False)
+            accent_check(f"edge_{mode}", p[mode]["--accent-edge"], (base["--bg"], base["--card"]), 3.0, False)
         theme = compute_theme(bg, ac)   # the venue's own page /v/<slug>
         return {"background": bg, "accent": ac, "vars": modes, "checks": checks,
                 "site_theme": {"text": theme["fg"], "muted": theme["muted"], "link": theme["link"],
@@ -1544,8 +1544,8 @@ class Sites:
             "theme_color": bg,
             "icon": self.logo_url(logo) if logo else None,
             "hide_kronvenue": bool(site["hide_kronvenue_branding"]),
-            "colours": {"bg": bg, "fg": c["--ink-fg"], "muted": c["--ink-muted"], "accent": ac, "on_accent": c["--on-mint"],
-                        "label": c["--wl-ink-link"], "link": palette["light"]["--green"]},
+            "colours": {"bg": bg, "fg": c["--ink-fg"], "muted": c["--ink-muted"], "accent": ac, "on_accent": c["--on-accent"],
+                        "label": c["--wl-ink-link"], "link": palette["light"]["--accent-text"]},
             "logo": logo_out,
         }
 

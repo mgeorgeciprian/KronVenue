@@ -126,7 +126,7 @@ def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noin
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="{esc(b.get('theme_color') or '#1e252b')}">
+<meta name="theme-color" content="{esc(b.get('theme_color') or '#211a14')}">
 <title>{esc(title)} - {esc(b.get('name') or 'KronVenue')}</title>
 {robots}
 <link rel="icon" {icon}>
@@ -681,7 +681,7 @@ def render_email(lang: str, order: dict, event: dict | None, base_url: str,
         f"{tr(lang, link_key)}:", url, "", *([] if no_tickets else [f"{tr(lang, 'email.codes')}:", *codes, ""]),
         tr(lang, foot_key), ""])
     code_rows = "".join(
-        f'<tr><td style="padding:6px 0;font-family:Consolas,Menlo,monospace;font-size:13px;word-break:break-all;color:#1e252b">{esc(c)}</td></tr>'
+        f'<tr><td style="padding:6px 0;font-family:Consolas,Menlo,monospace;font-size:13px;word-break:break-all;color:#241c15">{esc(c)}</td></tr>'
         for c in codes)
     bc, logo = (brand or {}).get("colours") or {}, (brand or {}).get("logo")
     mark = esc(brand["name"]) if brand else "KronVenue"
@@ -690,23 +690,23 @@ def render_email(lang: str, order: dict, event: dict | None, base_url: str,
         mark = (f'<img src="{esc(logo["url"])}" alt="{mark if wide else ""}" height="40" '
                 f'style="display:inline-block;height:40px;width:auto;max-width:240px;border:0;vertical-align:middle">'
                 + ("" if wide else f' <span style="vertical-align:middle">{mark}</span>'))
-    by = (f'<p style="margin:12px 0 0;font-size:12px;color:#4a5760">{L(lang, "site.footer_by")}</p>'
+    by = (f'<p style="margin:12px 0 0;font-size:12px;color:#5e5246">{L(lang, "site.footer_by")}</p>'
           if brand and not brand.get("hide_kronvenue") else "")
     htm = f"""<!doctype html>
 <html lang="{esc(lang)}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"></head>
-<body style="margin:0;padding:0;background:#f2f5f6;font-family:Arial,Helvetica,sans-serif;color:#1e252b">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f2f5f6"><tr><td align="center" style="padding:16px">
+<body style="margin:0;padding:0;background:#f4efe8;font-family:Arial,Helvetica,sans-serif;color:#241c15">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4efe8"><tr><td align="center" style="padding:16px">
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;background:#ffffff;border-radius:8px;overflow:hidden">
-<tr><td style="background:{esc(bc.get('bg', '#1e252b'))};padding:16px 20px;color:{esc(bc.get('fg', '#00f5ad'))};font-size:20px;font-weight:bold">{mark}</td></tr>
+<tr><td style="background:{esc(bc.get('bg', '#211a14'))};padding:16px 20px;color:{esc(bc.get('fg', '#ffb23e'))};font-size:20px;font-weight:bold">{mark}</td></tr>
 <tr><td style="padding:20px">
 <p style="margin:0 0 12px;font-size:16px">{L(lang, 'email.hello')}</p>
 <p style="margin:0 0 12px;font-size:16px">{L(lang, intro_key)} <strong>{esc(title)}</strong>.</p>
 <p style="margin:0 0 4px;font-size:15px">{L(lang, 'email.when')}: {esc(when)}</p>
 {'' if no_tickets else f'<p style="margin:0 0 4px;font-size:15px">{L(lang, "email.qty")}: {esc(qty)}</p>'}
 {seats_html}<p style="margin:0 0 16px;font-size:15px">{L(lang, 'email.total')}: {esc(total)}</p>
-<p style="margin:0 0 20px"><a href="{esc(url)}" style="display:inline-block;background:{esc(bc.get('accent', '#00f5ad'))};color:{esc(bc.get('on_accent', '#1e252b'))};text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:6px">{L(lang, open_key)}</a></p>
-{'' if no_tickets else f'<p style="margin:0 0 6px;font-size:14px;color:#4a5760">{L(lang, "email.codes")}</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{code_rows}</table>'}
-<p style="margin:16px 0 0;font-size:13px;color:#4a5760">{L(lang, foot_key)}</p>{by}
+<p style="margin:0 0 20px"><a href="{esc(url)}" style="display:inline-block;background:{esc(bc.get('accent', '#ffb23e'))};color:{esc(bc.get('on_accent', '#2a1a05'))};text-decoration:none;font-weight:bold;padding:12px 20px;border-radius:6px">{L(lang, open_key)}</a></p>
+{'' if no_tickets else f'<p style="margin:0 0 6px;font-size:14px;color:#5e5246">{L(lang, "email.codes")}</p><table role="presentation" width="100%" cellpadding="0" cellspacing="0">{code_rows}</table>'}
+<p style="margin:16px 0 0;font-size:13px;color:#5e5246">{L(lang, foot_key)}</p>{by}
 </td></tr></table></td></tr></table></body></html>
 """
     return subject, text, htm

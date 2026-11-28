@@ -51,13 +51,13 @@ CREATE TABLE IF NOT EXISTS venue_logos (
 # checked for contrast by ext_sites, so any pair is safe; these are the ones that look good and fit the KronVenue system
 # (high contrast, no purple, no neon on neon). The first one is the KronVenue look itself.
 PALETTES = (
-    ("kronvenue", "#1e252b", "#00f5ad"),
+    ("kronvenue", "#211a14", "#ffb23e"),
     ("jazz", "#14213d", "#fca311"),
     ("theatre", "#4a0e1c", "#f2c14e"),
     ("pub", "#1b3a2b", "#e9c46a"),
     ("comedy", "#1f2a36", "#ff6b6b"),
     ("cinema", "#0b3c5d", "#ffd166"),
-    ("cafe", "#3b2a20", "#f4a259"),
+    ("mint", "#1e252b", "#00f5ad"),
     ("paper", "#f5f1e8", "#b5432a"),
     ("graphite", "#263238", "#4fc3f7"),
     ("chalk", "#ffffff", "#2a9d8f"),

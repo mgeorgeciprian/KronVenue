@@ -2,7 +2,7 @@
    Sits on top of app.css and uses only its tokens: no colour is written here. */
 
 .dir-when { display: flex; flex-wrap: wrap; gap: var(--s2); margin: 0 0 var(--s3); padding: 0; list-style: none; }
-.dir-when a[aria-current="page"] { background: var(--mint); color: var(--on-mint); border-color: var(--mint-edge); }
+.dir-when a[aria-current="page"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent-edge); }
 .dir-filter { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr)); gap: var(--s3); align-items: end; }
 .dir-filter .field { margin: 0; min-width: 0; }
 .dir-filter select, .dir-admin select {

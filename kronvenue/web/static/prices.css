@@ -46,7 +46,7 @@
 .price-sum strong { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .pc-off { display: none !important; }
 
-/* ---- ticket page: the category on the stub (dark slate surface) */
+/* ---- ticket page: the category on the stub (warm charcoal surface) */
 .ticket .ticket-cat { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: var(--s2) 0 0; color: var(--ink-fg); }
 
 /* ---- venue pages (/prices, /members) */
@@ -62,9 +62,9 @@
 .pc-page .pc-rows .pc-days { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--s1) var(--s3); border: 0; padding: 0; margin: 0; }
 .pc-page .pc-rows .pc-days legend { font-size: var(--fs-sm); font-weight: 700; padding: 0; margin-bottom: 2px; }
 .pc-page .pc-rows .pc-days label { display: inline-flex; align-items: center; gap: var(--s1); min-height: 44px; font-weight: 500; }
-.pc-page .pc-rows .pc-days input { width: 20px; height: 20px; min-height: 0; accent-color: var(--green); }
+.pc-page .pc-rows .pc-days input { width: 20px; height: 20px; min-height: 0; accent-color: var(--accent-text); }
 .pc-page .pc-rows .pc-check { display: flex; align-items: center; gap: var(--s2); min-height: 44px; }
-.pc-page .pc-rows .pc-check input { width: 22px; height: 22px; min-height: 0; accent-color: var(--green); }
+.pc-page .pc-rows .pc-check input { width: 22px; height: 22px; min-height: 0; accent-color: var(--accent-text); }
 .pc-page .pc-rows .pc-check label { margin: 0; font-weight: 500; }
 .pc-page .pc-editor { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); min-width: 0; }
 .pc-page .pc-cols > * { min-width: 0; }

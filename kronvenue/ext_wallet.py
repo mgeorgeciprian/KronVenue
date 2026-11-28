@@ -132,9 +132,9 @@ OPENSSL_SLOTS = 4                    # openssl processes running at once
 DOWNLOADS_PER_MINUTE = 30            # per client IP
 PASSWORD_VAR = "KV_WALLET_KEY_PASSWORD"   # name of the child-process variable that carries a key password
 
-BRAND_BG, BRAND_FG, BRAND_LABEL = "rgb(30, 37, 43)", "rgb(255, 255, 255)", "rgb(0, 245, 173)"
-BRAND_MINT = (0, 245, 173)
-GOOGLE_BG = "#1e252b"
+BRAND_BG, BRAND_FG, BRAND_LABEL = "rgb(33, 26, 20)", "rgb(255, 255, 255)", "rgb(255, 178, 62)"
+BRAND_ACCENT = (255, 178, 62)
+GOOGLE_BG = "#211a14"
 
 APPLE_ENV = {"cert": "KRONVENUE_APPLE_PASS_CERT", "key": "KRONVENUE_APPLE_PASS_KEY", "wwdr": "KRONVENUE_APPLE_WWDR",
              "type": "KRONVENUE_APPLE_PASS_TYPE_ID", "team": "KRONVENUE_APPLE_TEAM_ID"}
@@ -424,7 +424,7 @@ def venue_line(venue: dict) -> str:
 # --------------------------------------------------------------------------- the images of the pass (pure Python PNG)
 
 def _ticket_glyph(x: float, y: float) -> bool:
-    """Is the point (unit square) inside the mint ticket: rounded body, two notches and a dashed perforation?"""
+    """Is the point (unit square) inside the amber ticket: rounded body, two notches and a dashed perforation?"""
     x0, y0, x1, y1, r = 0.03, 0.20, 0.97, 0.80, 0.09
     if not (x0 <= x <= x1 and y0 <= y <= y1):
         return False
@@ -439,7 +439,7 @@ def _ticket_glyph(x: float, y: float) -> bool:
 
 @lru_cache(maxsize=8)
 def ticket_png(size: int) -> bytes:
-    """A square RGBA PNG with the mint ticket glyph on a transparent background (3x3 supersampling)."""
+    """A square RGBA PNG with the amber ticket glyph on a transparent background (3x3 supersampling)."""
     ss = 3
     rows = []
     for py in range(size):
@@ -447,7 +447,7 @@ def ticket_png(size: int) -> bytes:
         for px in range(size):
             hits = sum(_ticket_glyph((px + (sx + .5) / ss) / size, (py + (sy + .5) / ss) / size)
                        for sy in range(ss) for sx in range(ss))
-            row += bytes(BRAND_MINT) + bytes([round(255 * hits / (ss * ss))])
+            row += bytes(BRAND_ACCENT) + bytes([round(255 * hits / (ss * ss))])
         rows.append(bytes(row))
 
     def chunk(tag: bytes, body: bytes) -> bytes:
@@ -465,7 +465,7 @@ def pass_images() -> dict[str, bytes]:
 # --------------------------------------------------------------------------- Apple Wallet
 
 def _pass_rgb(value, default: str) -> str:
-    """'#1e252b' -> 'rgb(30, 37, 43)' (the pass.json colour format); anything that is not a checked hex colour: default."""
+    """'#211a14' -> 'rgb(33, 26, 20)' (the pass.json colour format); anything that is not a checked hex colour: default."""
     if not (isinstance(value, str) and re.fullmatch(r"#[0-9a-fA-F]{6}", value)):
         return default
     return "rgb(%d, %d, %d)" % (int(value[1:3], 16), int(value[3:5], 16), int(value[5:7], 16))

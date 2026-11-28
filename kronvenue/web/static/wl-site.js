@@ -16,7 +16,7 @@
   };
   var HEX = /^#[0-9a-f]{6}$/;
   var SLUG = /^[a-z0-9][a-z0-9-]{1,38}[a-z0-9]$/;
-  var DEFAULTS = { background: '#1e252b', accent: '#00f5ad' };
+  var DEFAULTS = { background: '#211a14', accent: '#ffb23e' };
   var S = { plan: null, site: null, logo: null, preview: null, venueName: '' };
 
   /* ------------------------------------------------------------------ helpers */

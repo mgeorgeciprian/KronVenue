@@ -219,7 +219,7 @@ class Validation(SiteCase):
         r = self.put(key, {"slug": "defaults-1"})
         self.assertEqual(r.status, 201)
         s = r.json()
-        self.assertEqual((s["accent"], s["background"], s["display_name"]), ("#00f5ad", "#1e252b", "Club QA"))
+        self.assertEqual((s["accent"], s["background"], s["display_name"]), ("#ffb23e", "#211a14", "Club QA"))
         self.assertIs(s["hide_kronvenue_branding"], False)
 
     def test_social_urls_are_https_and_on_the_right_site(self):
@@ -417,7 +417,7 @@ class ThemeCss(SiteCase):
         with sqlite3.connect(self.engine.db_path) as c:
             c.execute("UPDATE venue_sites SET accent = ?, background = ?", ("red;}body{display:none", "url(x)"))
         v = theme_vars(self.css_of())
-        self.assertEqual((v["accent"], v["bg"]), ("#00f5ad", "#1e252b"))
+        self.assertEqual((v["accent"], v["bg"]), ("#ffb23e", "#211a14"))
         self.assertEqual(self.page().status, 200)
 
 

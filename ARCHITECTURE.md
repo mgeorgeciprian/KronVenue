@@ -76,7 +76,7 @@ JSON in and out, errors as `{"error": code, "message": text}` with a fitting HTT
 
 `/` venue landing, `/start` onboarding wizard (4 steps), `/e/{event_id}` public event and checkout,
 `/t/{order_id}` ticket page with QR, `/scan` door scanner (installable web app, works offline), `/dashboard`.
-Brand: charcoal slate (#1e252b) and neon mint (#00f5ad), Romanian first, English second. Plain, direct copy.
+Brand: warm charcoal (#211a14) and stage amber (#ffb23e), Romanian first, English second. Plain, direct copy.
 
 ## Security rules for everyone
 

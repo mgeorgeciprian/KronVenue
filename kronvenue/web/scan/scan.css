@@ -1,22 +1,22 @@
 /* KronVenue Scanner: dark, full-screen results, usable one-handed in a dark bar. System fonts only (CSP style-src 'self').
-   Same brand tokens as /static/app.css (charcoal slate + neon mint). Controls sit at the bottom of the screen, in thumb reach. See docs/DESIGN.md. */
+   Same brand tokens as /static/app.css (warm charcoal + stage amber). Controls sit at the bottom of the screen, in thumb reach. See docs/DESIGN.md. */
 :root {
-  --charcoal: #1e252b;
-  --bg: #1e252b;
-  --bg-2: #2a333b;
-  --bg-3: #161b20;
-  --fg: #f4f7f8;
-  --muted: #b4c0c8;
-  --mint: #00f5ad;
-  --mint-hover: #00e0a0;
-  --mint-press: #00c78d;
-  --on-mint: #12201b;
+  --charcoal: #211a14;
+  --bg: #211a14;
+  --bg-2: #2f261d;
+  --bg-3: #17120d;
+  --fg: #f8f1e9;
+  --muted: #cdbca9;
+  --accent: #ffb23e;
+  --accent-hover: #ffa424;
+  --accent-press: #f0960f;
+  --on-accent: #2a1a05;
   --ok: #00835a;                 /* accepted screen: white text 4.7:1 (the text is also huge) */
   --bad: #c9243b;                /* rejected screen: white text 5.5:1 */
   --warn: #f2a100;               /* duplicate screen: dark text */
   --on-warn: #1a1200;
   --err-text: #ff8b9a;
-  --line: #55636d;
+  --line: #806f5e;               /* control borders: >= 3:1 on every dark surface */
   --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, Menlo, monospace;
   --radius: 14px;
@@ -31,14 +31,14 @@ body {
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 [hidden] { display: none !important; }
-.skip { position: absolute; left: -999px; top: 0; background: var(--mint); color: var(--on-mint); padding: 12px 16px; font-weight: 700; z-index: 100; }
+.skip { position: absolute; left: -999px; top: 0; background: var(--accent); color: var(--on-accent); padding: 12px 16px; font-weight: 700; z-index: 100; }
 .skip:focus { left: 0; }
 
-.bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--bg-3); border-bottom: 2px solid var(--mint); }
+.bar { display: flex; align-items: center; gap: 8px; padding: 8px 14px; background: var(--bg-3); border-bottom: 2px solid var(--accent); }
 .brand { display: inline-flex; align-items: center; gap: 8px; color: #fff; font-size: 1.1rem; letter-spacing: -.02em; white-space: nowrap; }
 .brand::before {
   content: ""; width: 24px; height: 16px; flex: none; border-radius: 3px;
-  background: repeating-linear-gradient(180deg, var(--on-mint) 0 2px, transparent 2px 4px) 68% 0 / 1.5px 100% no-repeat, var(--mint);
+  background: repeating-linear-gradient(180deg, var(--on-accent) 0 2px, transparent 2px 4px) 68% 0 / 1.5px 100% no-repeat, var(--accent);
   -webkit-mask: radial-gradient(circle 3.5px at 0 50%, #0000 3px, #000 3.5px) left / 51% 100% no-repeat, radial-gradient(circle 3.5px at 100% 50%, #0000 3px, #000 3.5px) right / 51% 100% no-repeat;
   mask: radial-gradient(circle 3.5px at 0 50%, #0000 3px, #000 3.5px) left / 51% 100% no-repeat, radial-gradient(circle 3.5px at 100% 50%, #0000 3px, #000 3.5px) right / 51% 100% no-repeat;
 }
@@ -55,8 +55,8 @@ input {
 }
 input[type=password] { letter-spacing: .3em; font-variant-numeric: tabular-nums; }
 #manual-code { font-family: var(--mono); font-size: 1.05rem; letter-spacing: .02em; }
-input:focus-visible { border-color: var(--mint); }
-input:focus-visible, .btn:focus-visible, .status.conflict:focus-visible, .result:focus-visible { outline: 4px solid var(--mint); outline-offset: 2px; }
+input:focus-visible { border-color: var(--accent); }
+input:focus-visible, .btn:focus-visible, .status.conflict:focus-visible, .result:focus-visible { outline: 4px solid var(--accent); outline-offset: 2px; }
 
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 52px; padding: 10px 16px;
@@ -68,37 +68,37 @@ input:focus-visible, .btn:focus-visible, .status.conflict:focus-visible, .result
 .btn:active { transform: scale(.98); background: var(--bg-3); }
 .btn.small { min-height: 44px; min-width: 44px; padding: 6px 14px; font-size: .95rem; }
 .btn.big { min-height: 68px; font-size: 1.25rem; flex: 1; }
-.btn.primary { background: var(--mint); color: var(--on-mint); border-color: var(--mint); width: 100%; margin-top: 18px; }
-.btn.primary:hover { background: var(--mint-hover); border-color: var(--mint-hover); }
-.btn.primary:active { background: var(--mint-press); }
-.btn.on { background: var(--mint); color: var(--on-mint); border-color: var(--mint); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); width: 100%; margin-top: 18px; }
+.btn.primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
+.btn.primary:active { background: var(--accent-press); }
+.btn.on { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
 .btn[disabled] { opacity: .45; cursor: not-allowed; transform: none; }
 .error { color: var(--err-text); font-weight: 700; margin: 0; }
 .error:not(:empty) { padding: 10px 12px; margin-top: 12px; border: 2px solid var(--err-text); border-radius: 10px; background: #3a1d24; }
 
 .counter { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; font-size: 1.1rem; font-weight: 600; color: var(--muted); }
-.counter strong { font-size: 2.25rem; line-height: 1; letter-spacing: -.03em; color: var(--mint); font-variant-numeric: tabular-nums; }
+.counter strong { font-size: 2.25rem; line-height: 1; letter-spacing: -.03em; color: var(--accent); font-variant-numeric: tabular-nums; }
 .status { min-height: 1.4em; padding: 6px 12px; border-radius: 10px; font-weight: 700; font-size: 1rem; text-align: left; }
 .status:empty { padding: 0; min-height: 0; }
-.status.online { color: var(--mint); padding-left: 0; }
+.status.online { color: var(--accent); padding-left: 0; }
 .status.offline { background: var(--warn); color: var(--on-warn); }
 .status.conflict { background: var(--bad); color: #fff; border: 0; width: 100%; font-family: inherit; cursor: pointer; min-height: 52px; }
 
 .video-wrap { position: relative; flex: 1; min-height: 260px; background: #000; border-radius: 18px; overflow: hidden; }
 video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-/* viewfinder: four mint corners, the rest of the picture dimmed */
+/* viewfinder: four amber corners, the rest of the picture dimmed */
 .reticle {
   --c: 44px; --t: 5px;
   position: absolute; inset: 18% 14%; pointer-events: none; border-radius: 18px; box-shadow: 0 0 0 100vmax rgba(0, 0, 0, .38);
   background:
-    linear-gradient(var(--mint), var(--mint)) top left / var(--c) var(--t) no-repeat,
-    linear-gradient(var(--mint), var(--mint)) top left / var(--t) var(--c) no-repeat,
-    linear-gradient(var(--mint), var(--mint)) top right / var(--c) var(--t) no-repeat,
-    linear-gradient(var(--mint), var(--mint)) top right / var(--t) var(--c) no-repeat,
-    linear-gradient(var(--mint), var(--mint)) bottom left / var(--c) var(--t) no-repeat,
-    linear-gradient(var(--mint), var(--mint)) bottom left / var(--t) var(--c) no-repeat,
-    linear-gradient(var(--mint), var(--mint)) bottom right / var(--c) var(--t) no-repeat,
-    linear-gradient(var(--mint), var(--mint)) bottom right / var(--t) var(--c) no-repeat;
+    linear-gradient(var(--accent), var(--accent)) top left / var(--c) var(--t) no-repeat,
+    linear-gradient(var(--accent), var(--accent)) top left / var(--t) var(--c) no-repeat,
+    linear-gradient(var(--accent), var(--accent)) top right / var(--c) var(--t) no-repeat,
+    linear-gradient(var(--accent), var(--accent)) top right / var(--t) var(--c) no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom left / var(--c) var(--t) no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom left / var(--t) var(--c) no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom right / var(--c) var(--t) no-repeat,
+    linear-gradient(var(--accent), var(--accent)) bottom right / var(--t) var(--c) no-repeat;
 }
 .cam-msg { position: absolute; left: 12px; right: 12px; bottom: 8px; margin: 0; text-align: center; color: #fff; font-weight: 600; text-shadow: 0 1px 3px #000; }
 .cam-msg:empty { display: none; }

@@ -45,7 +45,7 @@ RO = {
                  "și linkurile. Paginile cumpărătorilor au temă luminoasă și întunecată; le verificăm pe amândouă.",
     "wl.pal_legend": "Palete gata făcute",
     "wl.pal_kronvenue": "KronVenue", "wl.pal_jazz": "Jazz", "wl.pal_theatre": "Teatru", "wl.pal_pub": "Pub",
-    "wl.pal_comedy": "Stand-up", "wl.pal_cinema": "Cinema", "wl.pal_cafe": "Cafenea", "wl.pal_paper": "Hârtie",
+    "wl.pal_comedy": "Stand-up", "wl.pal_cinema": "Cinema", "wl.pal_mint": "Mentă", "wl.pal_paper": "Hârtie",
     "wl.pal_graphite": "Grafit", "wl.pal_chalk": "Cretă",
     "wl.pal_custom": "Culori proprii",
     "wl.pal_aria": "{name}: capul de pagină {background}, accent {accent}",
@@ -53,8 +53,8 @@ RO = {
     "wl.f_accent": "Culoarea de accent: butoane și linkuri",
     "wl.f_pick_background": "Alege culoarea capului de pagină",
     "wl.f_pick_accent": "Alege culoarea de accent",
-    "wl.f_hex_hint": "Format #rrggbb, de exemplu #1e252b. Poți scrie codul sau îl poți alege din paletă.",
-    "wl.v_hex": "Scrie culoarea ca #rrggbb, de exemplu #1e252b.",
+    "wl.f_hex_hint": "Format #rrggbb, de exemplu #211a14. Poți scrie codul sau îl poți alege din paletă.",
+    "wl.v_hex": "Scrie culoarea ca #rrggbb, de exemplu #211a14.",
     "wl.checks_h": "Verificarea contrastului",
     "wl.checks_p": "Fiecare text trebuie să se citească ușor: cel puțin 4,5:1 față de fundal, iar contururile cel puțin "
                    "3:1 (regula WCAG AA). Când una dintre culorile tale ar fi greu de citit, o păstrăm pentru "
@@ -192,7 +192,7 @@ EN = {
                  "Buyer pages have a light and a dark theme; we check both.",
     "wl.pal_legend": "Ready-made palettes",
     "wl.pal_kronvenue": "KronVenue", "wl.pal_jazz": "Jazz", "wl.pal_theatre": "Theatre", "wl.pal_pub": "Pub",
-    "wl.pal_comedy": "Stand-up", "wl.pal_cinema": "Cinema", "wl.pal_cafe": "Café", "wl.pal_paper": "Paper",
+    "wl.pal_comedy": "Stand-up", "wl.pal_cinema": "Cinema", "wl.pal_mint": "Mint", "wl.pal_paper": "Paper",
     "wl.pal_graphite": "Graphite", "wl.pal_chalk": "Chalk",
     "wl.pal_custom": "Your own colours",
     "wl.pal_aria": "{name}: header {background}, accent {accent}",
@@ -200,8 +200,8 @@ EN = {
     "wl.f_accent": "Accent colour: buttons and links",
     "wl.f_pick_background": "Pick the header colour",
     "wl.f_pick_accent": "Pick the accent colour",
-    "wl.f_hex_hint": "Format #rrggbb, for example #1e252b. Type the code or pick it from the palette.",
-    "wl.v_hex": "Write the colour as #rrggbb, for example #1e252b.",
+    "wl.f_hex_hint": "Format #rrggbb, for example #211a14. Type the code or pick it from the palette.",
+    "wl.v_hex": "Write the colour as #rrggbb, for example #211a14.",
     "wl.checks_h": "Contrast check",
     "wl.checks_p": "Every text must be easy to read: at least 4.5:1 against its background, and outlines at least 3:1 "
                    "(the WCAG AA rule). When one of your colours would be hard to read, we keep it for backgrounds and "

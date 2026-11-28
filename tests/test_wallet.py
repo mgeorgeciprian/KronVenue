@@ -280,14 +280,14 @@ class PngImages(unittest.TestCase):
             self.assertEqual(chunks, [b"IHDR", b"IDAT", b"IEND"])
             self.assertEqual(len(zlib.decompress(idat)), size * (1 + 4 * size), name)
 
-    def test_glyph_is_mint_and_not_blank(self):
+    def test_glyph_is_amber_and_not_blank(self):
         raw = zlib.decompress(b"".join(
             ext_wallet.ticket_png(58)[i + 8:i + 8 + int.from_bytes(ext_wallet.ticket_png(58)[i:i + 4], "big")]
             for i in (33,)))   # the IDAT chunk of a 58 px image follows the 25 byte IHDR chunk
         px = [raw[1 + y * 233 + x * 4: 1 + y * 233 + x * 4 + 4] for y in range(58) for x in range(58)]
         solid = [p for p in px if p[3] == 255]
         self.assertGreater(len(solid), 58 * 58 // 3)
-        self.assertEqual({tuple(p[:3]) for p in solid}, {(0, 245, 173)})
+        self.assertEqual({tuple(p[:3]) for p in solid}, {(255, 178, 62)})
         self.assertIn(0, {p[3] for p in px})   # transparent corners
 
 
@@ -318,7 +318,7 @@ class PassJson(unittest.TestCase):
         self.assertEqual((p["formatVersion"], p["passTypeIdentifier"], p["teamIdentifier"]), (1, TYPE_ID, TEAM_ID))
         self.assertEqual(p["serialNumber"], fake_ticket()["id"])
         self.assertEqual((p["backgroundColor"], p["foregroundColor"], p["labelColor"]),
-                         ("rgb(30, 37, 43)", "rgb(255, 255, 255)", "rgb(0, 245, 173)"))
+                         ("rgb(33, 26, 20)", "rgb(255, 255, 255)", "rgb(255, 178, 62)"))
         self.assertEqual(p["relevantDate"], "2030-06-01T20:00:00Z")
         for f in ("primaryFields", "secondaryFields", "auxiliaryFields", "backFields"):
             self.assertTrue(p["eventTicket"][f], f)

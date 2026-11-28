@@ -194,9 +194,9 @@ class PlanGating(WLCase):
             r = self.put(self.key, body)
             self.assertEqual((r.status, r.json()["error"]), (403, "plan_required"), body)
         s = self.site(self.key)
-        self.assertEqual((s["display_name"], s["accent"], s["hide_kronvenue_branding"]), ("Club WL", "#00f5ad", False))
+        self.assertEqual((s["display_name"], s["accent"], s["hide_kronvenue_branding"]), ("Club WL", "#ffb23e", False))
         # identity, unchanged colours (also written in capitals) and showing the mention are free
-        r = self.put(self.key, {"display_name": "Club Two", "accent": "#00F5AD", "background": "#1e252b",
+        r = self.put(self.key, {"display_name": "Club Two", "accent": "#FFB23E", "background": "#211a14",
                                 "hide_kronvenue_branding": False, "tagline": {"en": "Hi"}})
         self.assertEqual(r.status, 200, r.text)
         r = self.req("POST", "/api/venues/me/site/domain", headers=h, body={"domain": "tickets.club-wl.ro"})
@@ -234,7 +234,7 @@ class PlanGating(WLCase):
         self.assertIn("Tickets by KronVenue", page)
         css = self.req("GET", "/v/club-wl/theme.css").text
         v = theme_vars(css)
-        self.assertEqual((v["bg"], v["accent"]), ("#1e252b", "#00f5ad"))
+        self.assertEqual((v["bg"], v["accent"]), ("#211a14", "#ffb23e"))
         self.assertEqual(self.req("GET", "/v/club-wl/brand.css").status, 404)
 
     def test_an_active_plan_applies_and_a_lapsed_one_falls_back_keeping_every_setting(self):
@@ -265,7 +265,7 @@ class PlanGating(WLCase):
         off = surfaces()
         self.assertNotIn(logo["url"], off["page"])
         self.assertIn("Tickets by KronVenue", off["page"])
-        self.assertEqual((off["css"]["bg"], off["css"]["accent"]), ("#1e252b", "#00f5ad"))
+        self.assertEqual((off["css"]["bg"], off["css"]["accent"]), ("#211a14", "#ffb23e"))
         self.assertIn('data-page="landing"', off["host"], "a lapsed plan stops serving the custom domain")
         self.assertIn('<link rel="canonical" href="http://test.local/v/club-wl?lang=en">', off["page"])
         self.assertNotIn("brand.css", off["event"])
@@ -560,14 +560,14 @@ class Colours(WLCase):
         self.assertEqual(set(d["vars"]), {"light", "dark"})
         for mode in ("light", "dark"):
             v = d["vars"][mode]
-            for token in ("--bg", "--card", "--fg", "--mint", "--on-mint", "--green", "--link", "--ink-bg", "--ink-fg",
-                          "--stub-bg", "--mint-edge", "--wl-ink-link"):
+            for token in ("--bg", "--card", "--fg", "--accent", "--on-accent", "--accent-text", "--link", "--ink-bg", "--ink-fg",
+                          "--stub-bg", "--accent-edge", "--wl-ink-link"):
                 self.assertRegex(v[token], r"^#[0-9a-f]{6}$", (mode, token))
         self.assertEqual({c["id"] for c in d["checks"]},
                          {"header", "button", "link_light", "link_dark", "ink_link", "edge_light", "edge_dark"})
         self.assertTrue(all(c["ok"] for c in d["checks"]))
         s = self.site(key)
-        self.assertEqual((s["accent"], s["background"]), ("#00f5ad", "#1e252b"), "a preview saves nothing")
+        self.assertEqual((s["accent"], s["background"]), ("#ffb23e", "#211a14"), "a preview saves nothing")
 
     def test_the_adjustment_is_explained_in_plain_words_in_both_languages(self):
         key = self.venue()
@@ -593,7 +593,7 @@ class Colours(WLCase):
     def palettes_to_check(self):
         rnd = random.Random(20261125)
         fixed = [(bg, ac) for _, bg, ac in whitelabel.PALETTES]
-        greys = ["#000000", "#ffffff", "#767676", "#777777", "#808080", "#e9eef1", "#12171b", "#1b2227", "#ffff00",
+        greys = ["#000000", "#ffffff", "#767676", "#777777", "#808080", "#f4efe8", "#16110c", "#211a13", "#ffff00",
                  "#00ff00", "#ff0000", "#0000ff"]
         pairs = fixed + [(a, b) for a in greys for b in greys]
         pairs += [("#%06x" % rnd.randrange(1 << 24), "#%06x" % rnd.randrange(1 << 24)) for _ in range(300)]
@@ -604,21 +604,21 @@ class Colours(WLCase):
         for bg, ac in self.palettes_to_check():
             p = ext_sites.app_palette(bg, ac)
             c = p["common"]
-            for fill in ("--mint", "--mint-hover", "--mint-press"):
-                self.assertGreaterEqual(r(c["--on-mint"], c[fill]), 4.5, (bg, ac, fill))
-            self.assertEqual((c["--mint"], c["--ink-bg"]), (ac, bg), "the venue's exact colours are the fills")
+            for fill in ("--accent", "--accent-hover", "--accent-press"):
+                self.assertGreaterEqual(r(c["--on-accent"], c[fill]), 4.5, (bg, ac, fill))
+            self.assertEqual((c["--accent"], c["--ink-bg"]), (ac, bg), "the venue's exact colours are the fills")
             for text in ("--ink-fg", "--ink-muted", "--wl-ink-link", "--ink-bad"):
                 for ground in ("--ink-bg", "--ink-wash"):
                     self.assertGreaterEqual(r(c[text], c[ground]), 4.5, (bg, ac, text, ground))
             self.assertGreaterEqual(r(c["--ink-line-strong"], c["--ink-bg"]), 3.0, (bg, ac))
             for mode, base in (("light", ext_sites.APP_LIGHT), ("dark", ext_sites.APP_DARK)):
                 m = p[mode]
-                for ground in (base["--bg"], base["--card"], base["--card-2"], m["--mint-wash"]):
-                    self.assertGreaterEqual(r(m["--green"], ground), 4.5, (bg, ac, mode, ground))
+                for ground in (base["--bg"], base["--card"], base["--card-2"], m["--accent-wash"]):
+                    self.assertGreaterEqual(r(m["--accent-text"], ground), 4.5, (bg, ac, mode, ground))
                 for text in (base["--fg"], base["--muted"]):
-                    self.assertGreaterEqual(r(text, m["--mint-wash"]), 4.5, (bg, ac, mode, "note text"))
+                    self.assertGreaterEqual(r(text, m["--accent-wash"]), 4.5, (bg, ac, mode, "note text"))
                 for ground in (base["--bg"], base["--card"]):
-                    self.assertGreaterEqual(r(m["--mint-edge"], ground), 3.0, (bg, ac, mode, "button edge"))
+                    self.assertGreaterEqual(r(m["--accent-edge"], ground), 3.0, (bg, ac, mode, "button edge"))
             for value in (*c.values(), *p["light"].values(), *p["dark"].values()):
                 self.assertRegex(value, r"^#[0-9a-f]{6}$")
 
@@ -635,7 +635,7 @@ class Colours(WLCase):
         ids = [p[0] for p in whitelabel.PALETTES]
         self.assertTrue(8 <= len(ids) <= 10)
         self.assertEqual(len(ids), len(set(ids)))
-        self.assertEqual(whitelabel.PALETTES[0], ("kronvenue", "#1e252b", "#00f5ad"))
+        self.assertEqual(whitelabel.PALETTES[0], ("kronvenue", "#211a14", "#ffb23e"))
         for pid, bg, ac in whitelabel.PALETTES:
             self.assertRegex(bg + ac, r"^#[0-9a-f]{6}#[0-9a-f]{6}$")
             self.assertIn(f"wl.pal_{pid}", i18n.RO)
@@ -658,7 +658,7 @@ class Colours(WLCase):
         self.assertNotRegex(r.text, r"@import|url\(|expression\(|javascript:")
         self.assertIn('@media (prefers-color-scheme: dark){:root:not([data-theme="light"]){', r.text)
         self.assertIn(':root[data-theme="dark"]{', r.text)
-        self.assertIn("--mint:#fca311;", r.text)
+        self.assertIn("--accent:#fca311;", r.text)
         self.assertIn("--ink-bg:#14213d;", r.text)
         self.assertNotIn("immutable", self.req("GET", "/v/brand-css/brand.css").headers["cache-control"])
         self.revoke(key)

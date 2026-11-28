@@ -477,7 +477,7 @@ class StationPage(StationCase):
     def test_the_stylesheet_has_the_three_result_colours_and_the_scanner_tokens(self):
         css = (ROOT / "kronvenue" / "web" / "station" / "station.css").read_text(encoding="utf-8")
         scan = (ROOT / "kronvenue" / "web" / "scan" / "scan.css").read_text(encoding="utf-8")
-        for token in ("--ok: #00835a", "--bad: #c9243b", "--warn: #f2a100", "--mint: #00f5ad", "--on-mint: #12201b"):
+        for token in ("--ok: #00835a", "--bad: #c9243b", "--warn: #f2a100", "--accent: #ffb23e", "--on-accent: #2a1a05"):
             self.assertIn(token, css, token)
             self.assertIn(token, scan, token)
         for cls in (".result.accepted", ".result.duplicate", ".result.rejected"):

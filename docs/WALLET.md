@@ -99,8 +99,8 @@ when complete, win over the demo certificate.
 ## What goes into a pass
 
 * Apple: `pass.json` (event ticket; QR barcode whose message is the signed ticket token; charcoal background, white
-  text, mint labels; relevant date; locations only if the venue has coordinates; venue, date and seat fields),
-  `icon.png`, `icon@2x.png`, `logo.png`, `logo@2x.png` (a mint ticket glyph made in pure Python), `manifest.json`
+  text, amber labels; relevant date; locations only if the venue has coordinates; venue, date and seat fields),
+  `icon.png`, `icon@2x.png`, `logo.png`, `logo@2x.png` (an amber ticket glyph made in pure Python), `manifest.json`
   (SHA-1 of every file) and `signature`. The pass holds no price, no order id and no buyer data.
 * Google: a JWT (RS256) with the event ticket class and object defined inline (class `<issuer>.kronvenue-event-<event
   id>`, object `<issuer>.<ticket id>`), QR barcode with the signed ticket token, `seatInfo` for a seated ticket and

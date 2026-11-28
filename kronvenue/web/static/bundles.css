@@ -35,7 +35,7 @@ li.bundle select { width: 100%; }
   min-height: 48px; padding: var(--s2) var(--s4); font: inherit; font-weight: 700; color: var(--fg); cursor: pointer;
   background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-btn);
 }
-.tabs .tab[aria-selected="true"] { background: var(--mint); color: var(--on-mint); border-color: var(--mint-edge); }
+.tabs .tab[aria-selected="true"] { background: var(--accent); color: var(--on-accent); border-color: var(--accent-edge); }
 .tabs .tab:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
 .panel { display: grid; gap: var(--s4); }
 .panel > h2, .panel > p { margin: 0; }
@@ -67,7 +67,7 @@ li.bundle select { width: 100%; }
   .panel .variant .variant-label { grid-column: 1 / -1; }
 }
 /* ------------------------------------------------------------------ "you save" and the display note on a card */
-li.bundle .bundle-save { margin: 0; color: var(--green); font-weight: 700; }
+li.bundle .bundle-save { margin: 0; color: var(--accent-text); font-weight: 700; }
 li.bundle .bundle-save:empty { display: none; }
 li.bundle .bundle-note { margin: 0; font-style: normal; font-weight: 700; }
 
@@ -89,8 +89,8 @@ li.bundle .bundle-note { margin: 0; font-style: normal; font-weight: 700; }
 .type-options legend { padding: 0; margin-bottom: var(--s2); font-weight: 800; }
 .type-option { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s3); align-items: start; padding: var(--s3) var(--s4);
   background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field); }
-.type-option.on { border-color: var(--mint-edge); background: var(--mint-wash); }
-.type-option input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--green); }
+.type-option.on { border-color: var(--accent-edge); background: var(--accent-wash); }
+.type-option input { width: 24px; height: 24px; margin: 2px 0 0; accent-color: var(--accent-text); }
 .type-option label { display: grid; gap: var(--s1); cursor: pointer; margin: 0; }
 .type-option:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
 .cfg-sizes { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--s3); }

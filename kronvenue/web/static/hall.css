@@ -13,7 +13,7 @@ body[data-page="hall"] main.wrap { --wrap: 72rem; }
 .hall-ctl { margin-bottom: var(--s3); }
 .hall-pair { display: grid; grid-template-columns: minmax(0, 1fr) 5.25rem; gap: var(--s3); align-items: center; }
 .hall-pair input[type=number] { min-height: 48px; padding-inline: var(--s3); text-align: right; }
-input[type=range] { display: block; width: 100%; height: 44px; margin: 0; padding: 0; background: transparent; accent-color: var(--green); cursor: pointer; }
+input[type=range] { display: block; width: 100%; height: 44px; margin: 0; padding: 0; background: transparent; accent-color: var(--accent-text); cursor: pointer; }
 input[type=range][disabled], input[type=number][disabled] { opacity: .5; cursor: not-allowed; }
 .hall-ctl .hint { margin-top: 0; }
 .hall-ctl .msg:empty { min-height: 0; margin: 0; }
@@ -55,14 +55,14 @@ input[type=range][disabled], input[type=number][disabled] { opacity: .5; cursor:
   background: var(--warn-wash); max-width: none;
 }
 .hall-note.bad { border-color: var(--bad); background: var(--bad-wash); }
-.hall-note.ok { border-color: var(--mint-line); background: var(--mint-wash); }
+.hall-note.ok { border-color: var(--accent-line); background: var(--accent-wash); }
 .hall-note strong { display: block; margin-bottom: var(--s1); }
 .hall-note strong::before {
   content: "!"; display: inline-grid; place-items: center; width: 1.2em; height: 1.2em; margin-right: .45em; border-radius: 50%;
   background: var(--warn); color: var(--card); font-size: .85em; line-height: 1; vertical-align: .05em;
 }
 .hall-note.bad strong::before { background: var(--bad); }
-.hall-note.ok strong::before { content: "\2713"; background: var(--green); }
+.hall-note.ok strong::before { content: "\2713"; background: var(--ok); }
 .hall-note p { margin: 0 0 var(--s2); }
 .hall-note .btn { margin-top: var(--s1); }
 .hall-confirm { margin: 0 0 var(--s3); padding: var(--s4); border: 2px solid var(--fg); border-radius: var(--r-field); background: var(--card-2); }

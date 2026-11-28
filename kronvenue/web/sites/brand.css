@@ -1,8 +1,8 @@
 /* A venue's own look on the KronVenue buyer pages (event page and checkout, ticket page) while its Brand plan is
    active. Loaded after app.css by pages.layout; the server appends the venue's colours as app.css tokens (checked for
    WCAG AA in the light and the dark theme, kronvenue/ext_sites.py app_palette), so one request carries the theme.
-   Tokens only: no colour is written here. The rules below replace the few app.css rules that write white text or mint
-   text on the dark slate "ink" surface, because a venue's header colour can be light. */
+   Tokens only: no colour is written here. The rules below replace the few app.css rules that write white text or accent
+   text on the dark "ink" surface, because a venue's header colour can be light. */
 
 header.site .brand.wl-brand { color: var(--ink-fg); gap: var(--s3); min-width: 0; max-width: 100%; }
 header.site .brand.wl-brand img { display: block; flex: none; height: 40px; width: auto; max-width: min(240px, 55vw); object-fit: contain; }
