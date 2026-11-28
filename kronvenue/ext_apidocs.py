@@ -332,7 +332,9 @@ _EN = {
     # --- events
     "docs.ev_life_p": "An event starts as `draft` and becomes `published` with `POST /api/events/ID/publish` (safe to "
                       "repeat). Only public, published, upcoming events are in the public list. There is no call yet "
-                      "to edit, cancel or delete an event.",
+                      "to edit, cancel or delete an event. When KronVenue publishes a new version of the venue "
+                      "contract, a venue that accepted an earlier version gets `403 contract_required` from publish "
+                      "until it accepts the new one in its Dashboard; events already published keep selling.",
     "docs.ev_cap_p": "`capacity` is at most the venue capacity (1 to {cap}). `remaining` is capacity minus tickets sold "
                      "and held. During the free trial the capacity is lowered to {m} when you publish.",
     "docs.ev_private_h": "Private events",
@@ -841,7 +843,10 @@ _RO = {
     "docs.li_seatmap": "Harta locurilor, prețul locurilor și anulările",
     "docs.ev_life_p": "Un eveniment începe ca `draft` și devine `published` prin `POST /api/events/ID/publish` (se "
                       "poate repeta fără risc). În lista publică apar doar evenimentele publice, publicate și "
-                      "viitoare. Încă nu există apel pentru modificarea, anularea sau ștergerea unui eveniment.",
+                      "viitoare. Încă nu există apel pentru modificarea, anularea sau ștergerea unui eveniment. Când "
+                      "KronVenue publică o versiune nouă a contractului pentru localuri, un local care a acceptat o "
+                      "versiune anterioară primește `403 contract_required` la publicare până acceptă noua versiune "
+                      "în Panou; evenimentele deja publicate se vând în continuare.",
     "docs.ev_cap_p": "`capacity` este cel mult capacitatea locației (de la 1 la {cap}). `remaining` este capacitatea "
                      "minus biletele vândute și rezervate. În perioada gratuită, capacitatea se reduce la {m} când "
                      "publici.",

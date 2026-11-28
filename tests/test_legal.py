@@ -143,6 +143,74 @@ class Acceptance(ApiCase):
         state = self.req("GET", "/api/venues/me/legal", headers=h).json()["contract-local"]
         self.assertEqual(state["current"], v)
         self.assertEqual([a["version"] for a in state["accepted"]], [v])
+        self.assertFalse(state["needs_acceptance"])
+
+
+class Reacceptance(ApiCase):
+    """A new contract version: a venue that accepted an older one must accept it before publishing again."""
+
+    def accept(self, h, version):
+        r = self.req("POST", "/api/venues/me/legal/accept", headers=h, body={"document": "contract-local", "version": version})
+        self.assertEqual(r.status, 200, r.text)
+        return r.json()["contract-local"]
+
+    def test_a_new_version_blocks_publishing_until_it_is_accepted_and_sales_go_on(self):
+        key = self.venue()
+        h = {"X-Venue-Key": key}
+        old = legal.version("contract-local")
+        self.accept(h, old)
+        live = self.event(key, title="Already on sale")                 # published under the old version
+        draft = self.event(key, title="Next one", publish=False)
+        with mock.patch.object(legal, "version", lambda slug: "9.9"):
+            state = self.req("GET", "/api/venues/me/legal", headers=h).json()["contract-local"]
+            self.assertEqual((state["current"], state["needs_acceptance"]), ("9.9", True))
+            r = self.req("POST", f"/api/events/{draft['id']}/publish?lang=ro", headers=h)
+            self.assertEqual((r.status, r.json()["error"]), (403, "contract_required"))
+            self.assertIn("9.9", r.json()["message"])
+            self.assertIn("Panou", r.json()["message"])
+            sale = self.checkout(live)                                      # what is already on sale keeps selling
+            self.assertIn(sale.status, (200, 201), sale.text)
+            stale = self.req("POST", "/api/venues/me/legal/accept", headers=h,
+                             body={"document": "contract-local", "version": old})
+            self.assertEqual((stale.status, stale.json()["error"]), (409, "version_changed"))
+            state = self.accept(h, "9.9")
+            self.assertFalse(state["needs_acceptance"])
+            self.assertEqual([a["version"] for a in state["accepted"]], [old, "9.9"])   # the history stays
+            r = self.req("POST", f"/api/events/{draft['id']}/publish", headers=h)
+            self.assertEqual(r.status, 200, r.text)
+
+    def test_the_gate_answers_only_for_the_caller_and_needs_a_key(self):
+        key = self.venue()
+        h = {"X-Venue-Key": key}
+        self.accept(h, legal.version("contract-local"))
+        draft = self.event(key, publish=False)
+        with mock.patch.object(legal, "version", lambda slug: "9.9"):
+            self.assertEqual(self.req("POST", f"/api/events/{draft['id']}/publish").status, 401)
+            other = self.venue()                                   # never accepted anything: not blocked here
+            mine = self.event(other, publish=False)
+            r = self.req("POST", f"/api/events/{mine['id']}/publish", headers={"X-Venue-Key": other})
+            self.assertEqual(r.status, 200, r.text)
+            self.assertFalse(self.req("GET", "/api/venues/me/legal",
+                                      headers={"X-Venue-Key": other}).json()["contract-local"]["needs_acceptance"])
+
+    def test_seated_publish_with_paid_flag_goes_through_the_gate_too(self):
+        key = self.venue()
+        h = {"X-Venue-Key": key}
+        self.accept(h, legal.version("contract-local"))
+        draft = self.event(key, publish=False)
+        with mock.patch.object(legal, "version", lambda slug: "9.9"):
+            r = self.req("POST", f"/api/events/{draft['id']}/publish", headers=h, body={"paid": True})
+            self.assertEqual((r.status, r.json()["error"]), (403, "contract_required"))
+
+    def test_dashboard_has_the_reacceptance_card_and_its_script(self):
+        page = self.req("GET", "/dashboard?lang=ro").text
+        self.assertIn('id="contract-update"', page)
+        self.assertIn('id="cu-ack"', page)
+        self.assertIn('href="/contract-local"', page)
+        self.assertIn("/static/legaldash.js", page)
+        js = self.req("GET", "/static/legaldash.js")
+        self.assertEqual(js.status, 200)
+        self.assertIn("/api/venues/me/legal/accept", js.text)
 
 
 if __name__ == "__main__":

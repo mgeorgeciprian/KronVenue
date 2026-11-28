@@ -605,6 +605,14 @@ def dashboard_page(lang: str) -> str:
 </section>
 <div id="board" hidden>
   <p class="right"><a class="btn small" href="/site">{L(lang, 'wl.dash_link')}</a> <a class="btn small" href="/prices">{L(lang, 'price.nav_prices')}</a> <a class="btn small" href="/members">{L(lang, 'price.nav_members')}</a> <button class="btn small" type="button" id="logout">{L(lang, 'dash.logout')}</button></p>
+  <section class="card note" id="contract-update" aria-labelledby="cu-h" hidden>
+    <h2 id="cu-h">{L(lang, 'legal.dash_h')}</h2>
+    <p id="cu-p"></p>
+    <p><a id="cu-read" href="/contract-local" target="_blank" rel="noopener"></a></p>
+    <div class="field check"><input id="cu-ack" type="checkbox" aria-describedby="cu-msg"><label for="cu-ack" id="cu-ack-l"></label></div>
+    <p class="msg" id="cu-msg" role="status"></p>
+    <button class="btn primary" type="button" id="cu-btn"></button>
+  </section>
   <div class="grid3" id="totals"></div>
   <section class="card pay-issues" id="pay-issues" aria-labelledby="pay-issues-h" hidden>
     <h2 id="pay-issues-h">{L(lang, 'dash.pay_issues_h', n=0)}</h2>
@@ -617,7 +625,7 @@ def dashboard_page(lang: str) -> str:
 </div>
 <p class="error" id="board-err" role="alert"></p>
 """
-    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js", "consentdash.js", "pricesdash.js"),
+    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js", "consentdash.js", "pricesdash.js", "legaldash.js"),
                   noindex=True, page="dashboard", styles=("prices.css",))
 
 

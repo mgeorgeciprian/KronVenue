@@ -4,7 +4,13 @@
     GET  /terms    /privacy            /venue-contract    the same pages under English paths
     POST /api/venues/me/legal/accept   venue key, {"document": "contract-local", "version": "..."}
                                        records that the venue accepted that version (the current one only)
-    GET  /api/venues/me/legal          venue key -> {"contract-local": {"current": v, "accepted": [versions]}}
+    GET  /api/venues/me/legal          venue key -> {"contract-local": {"current": v, "accepted": [versions],
+                                                                        "needs_acceptance": bool}}
+    POST /api/events/{id}/publish      wrapped: 403 contract_required while the venue must re-accept the contract
+
+Re-acceptance: when the contract file gets a new version, a venue that accepted an earlier version must accept the new
+one before it publishes another event (the dashboard shows the request, legaldash.js). Events already published keep
+selling. A venue that never accepted any version (created through the API, without the wizard) is not blocked here.
 
 An acceptance row keeps the document, the version, the time and the language; it is never changed or deleted, so the
 history shows which version each venue accepted and when.
@@ -89,16 +95,34 @@ class LegalRoutes:
         for document in ACCEPTABLE:
             rows = self.conn().execute("SELECT version, accepted_at FROM legal_acceptances WHERE venue_id = ? AND "
                                        "document = ? ORDER BY accepted_at", (vid, document)).fetchall()
-            out[document] = {"current": legal.version(document),
-                             "accepted": [{"version": r["version"], "accepted_at": r["accepted_at"]} for r in rows]}
+            current = legal.version(document)
+            versions = {r["version"] for r in rows}
+            out[document] = {"current": current,
+                             "accepted": [{"version": r["version"], "accepted_at": r["accepted_at"]} for r in rows],
+                             "needs_acceptance": bool(versions) and current not in versions}
         return out
+
+    def needs_acceptance(self, vid: str, document: str = "contract-local") -> bool:
+        """True when the venue accepted an earlier version of the document but not the current one."""
+        return self.state(vid)[document]["needs_acceptance"]
+
+    # ---------------------------------------------------------------- the publish gate
+    def publish(self, req, event_id):
+        vid = self.app.venue_id(req)
+        if self.needs_acceptance(vid):
+            raise ApiError(403, "contract_required", "legal.e_contract", v=legal.version("contract-local"))
+        return self.previous_publish(req, event_id)
 
 
 def routes(app):
     r = LegalRoutes(app)
+    i = r"([A-Za-z0-9-]{1,64})"
+    probe = "/api/events/x/publish"
+    r.previous_publish = next((h for m, rx, h in app.routes if m == "POST" and rx.fullmatch(probe)), app.api_publish)
     slugs = "|".join([*legal.DOCS, *ALIASES])
     return [
         ("GET", rf"/({slugs})", r.page),
         ("POST", r"/api/venues/me/legal/accept", r.accept),
         ("GET", r"/api/venues/me/legal", r.status),
+        ("POST", rf"/api/events/{i}/publish", r.publish),
     ]

@@ -54,6 +54,16 @@ RO = {
     "legal.wiz_need": "Ca să continui, bifează acceptarea contractului.",
     "legal.e_document": "Documentul nu poate fi acceptat.",
     "legal.e_version": "Versiunea s-a schimbat: reîncarcă pagina și citește versiunea curentă.",
+    "legal.e_contract": "Contractul KronVenue pentru localuri are o versiune nouă ({v}). Acceptă-o în Panou ca să publici "
+                        "evenimente noi; cele deja publicate se vând în continuare.",
+    "legal.dash_h": "Contractul pentru localuri s-a actualizat",
+    "legal.dash_p": "Ai acceptat versiunea {old}. Versiunea curentă este {v}. Ca să publici evenimente noi, citește "
+                    "contractul și acceptă noua versiune. Evenimentele deja publicate se vând în continuare.",
+    "legal.dash_read": "Citește contractul (versiunea {v})",
+    "legal.dash_ack": "Am citit și accept versiunea {v} a contractului, cu acordul de prelucrare a datelor din anexa lui.",
+    "legal.dash_btn": "Accept versiunea {v}",
+    "legal.dash_need": "Bifează mai întâi că ai citit și accepți noua versiune.",
+    "legal.dash_done": "Ai acceptat versiunea {v} a contractului.",
 }
 EN = {
     "legal.version": "Version {v}, updated on {d}",
@@ -69,6 +79,16 @@ EN = {
     "legal.wiz_need": "To continue, tick the acceptance of the contract.",
     "legal.e_document": "This document cannot be accepted.",
     "legal.e_version": "The version has changed: reload the page and read the current one.",
+    "legal.e_contract": "The KronVenue contract for venues has a new version ({v}). Accept it in the Dashboard to publish "
+                        "new events; events already published keep selling.",
+    "legal.dash_h": "The contract for venues has been updated",
+    "legal.dash_p": "You accepted version {old}. The current version is {v}. To publish new events, read the contract "
+                    "and accept the new version. Events already published keep selling.",
+    "legal.dash_read": "Read the contract (version {v})",
+    "legal.dash_ack": "I have read and accept version {v} of the contract, with the data processing agreement in its annex.",
+    "legal.dash_btn": "Accept version {v}",
+    "legal.dash_need": "First tick that you have read and accept the new version.",
+    "legal.dash_done": "You accepted version {v} of the contract.",
 }
 register("legal.", RO, EN)
 
