@@ -312,6 +312,12 @@ footer.site .legal-foot a { color: inherit; text-decoration: underline; text-und
 .ed-row > .field { min-width: 0; }
 /* door till setup (/door, posadmin.js): the device code is read aloud and typed on another device */
 .door-code-value { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: .2em; margin: var(--s2) 0; }
+.door-item-form { display: grid; gap: 0 var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); align-items: start; }
+.door-item-form > .msg, .door-item-form > .btn { grid-column: 1 / -1; justify-self: start; }
+#door-items > li, #door-sales > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+#door-items > li > span:first-child, #door-sales > li > span:first-child { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
+#door-items > li.off > span:first-child { color: var(--muted); }
+#door-items .door-it-edit, #door-sales .door-sale-ask { flex-basis: 100%; }
 #door-devices > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
 #door-devices > li > span:first-child { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
 
@@ -391,6 +397,13 @@ input:hover:not(:focus):not([readonly]) { border-color: var(--fg); }
 input:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
 input[readonly] { background: var(--card-2); font-family: var(--mono); font-size: var(--fs-sm); }
 input[aria-invalid="true"], .field:has(.msg.bad) input { border-color: var(--bad); border-width: 2px; background: var(--bad-wash); }
+/* a select inside a field looks like the inputs (pages with their own select styles keep them: they load later) */
+.field select {
+  display: block; width: 100%; min-height: 52px; padding: var(--s3) var(--s4); font: inherit; font-size: var(--fs-md); color: var(--fg);
+  background: var(--card); border: 1.5px solid var(--line-strong); border-radius: var(--r-field); transition: border-color var(--ease);
+}
+.field select:hover { border-color: var(--fg); }
+.field select:focus-visible { outline: 3px solid var(--focus); outline-offset: 1px; border-color: var(--focus); }
 .field:has(.msg.ok) input:not(:focus) { border-color: var(--ok); }
 .field:has(.msg.warn) input:not(:focus) { border-color: var(--warn); }
 .field.check { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 0 var(--s3); align-items: start; margin-bottom: var(--s4); }

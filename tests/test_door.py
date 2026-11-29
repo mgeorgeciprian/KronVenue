@@ -104,9 +104,13 @@ class SetupPage(DoorCase):
         for needle in ('id="door-cash"', 'id="door-terminal"', 'id="door-ack"', 'id="door-dev-add"', "/static/posadmin.js",
                        "Casa de la ușă"):
             self.assertIn(needle, page.text)
+        for needle in ('id="door-items"', 'id="door-item-form"', 'id="door-it-vat"', 'id="door-sales"', "Vânzările de la ușă"):
+            self.assertIn(needle, page.text)
         js = self.req("GET", "/static/posadmin.js")
         self.assertEqual(js.status, 200)
-        self.assertIn("/api/pos/settings", js.text)
+        for needle in ("/api/pos/settings", "/api/pos/items", "/api/pos/sales?limit=50", "/refund"):
+            self.assertIn(needle, js.text)
+        self.assertNotIn("confirm(", js.text.replace("confirmation", ""), "confirmations stay inside the page")
         self.assertIn('href="/door"', self.req("GET", "/dashboard?lang=ro").text, "the venue menu leads to the setup")
         till = self.req("GET", "/pos/?lang=ro").text
         self.assertIn('id="pay-admit"', till)

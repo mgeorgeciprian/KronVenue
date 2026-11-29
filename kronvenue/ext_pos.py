@@ -201,7 +201,40 @@ _ADM_RO = {
     "posadm.code_h": "Codul pentru {name}",
     "posadm.code_link": "Pe dispozitiv, deschide:",
     "posadm.code_once": "Notează codul acum: nu se mai afișează. Un cod nou închide sesiunile vechi.",
-    "posadm.open_h": "3. Deschide casa",
+    "posadm.open_h": "4. Deschide casa",
+    "posadm.items_h": "3. Ce vinzi la ușă: gustări, băuturi, marfă",
+    "posadm.items_p": "Articolele apar în casă la „Gustări și băuturi” și „Marfă”. Marfa cu mărimi, vândută și online, se "
+                      "adaugă din Setări, la Marfă, și apare singură și aici, în casă.",
+    "posadm.items_none": "Niciun articol încă.",
+    "posadm.it_name": "Denumire", "posadm.it_name_ph": "Bere 0,5 l",
+    "posadm.it_cat": "Categorie", "posadm.cat_concession": "Gustări și băuturi", "posadm.cat_merch": "Marfă",
+    "posadm.it_price": "Preț (RON, cu TVA)",
+    "posadm.it_vat": "Cota TVA de pe bonul fiscal",
+    "posadm.it_vat_hint": "Cota o confirmă contabilul tău; casa doar o arată pe confirmarea vânzării.",
+    "posadm.vat_0": "0% (neplătitor de TVA)",
+    "posadm.it_stock": "Stoc (gol = nu urmăresc stocul)",
+    "posadm.it_add": "Adaugă articolul",
+    "posadm.it_save": "Salvează", "posadm.it_edit": "Modifică", "posadm.it_off": "Scoate din casă",
+    "posadm.it_on": "Pune înapoi în casă", "posadm.it_cancel": "Renunț",
+    "posadm.it_line": "{price} · TVA {vat} · {stock}",
+    "posadm.it_stock_n": "stoc {n}", "posadm.it_stock_free": "fără stoc urmărit",
+    "posadm.it_inactive": "scos din casă",
+    "posadm.it_saved": "Articolul a fost salvat.",
+    "posadm.e_price": "Scrie prețul în lei, de exemplu 12 sau 12,50.",
+    "posadm.e_stock": "Stocul este un număr întreg, de la 0 în sus, sau gol.",
+    "posadm.sales_h": "5. Vânzările de la ușă",
+    "posadm.sales_p": "Ultimele vânzări ale caselor tale. La o rambursare dai tu banii înapoi (numerar sau pe terminal); "
+                      "casa face biletele nevalabile și pune stocul la loc.",
+    "posadm.sales_none": "Nicio vânzare la ușă încă.",
+    "posadm.sales_load": "Reîncarcă",
+    "posadm.sale_line": "{when} · nr. {number} · {device} · {method} · {total}",
+    "posadm.sale_refunded": "rambursată",
+    "posadm.sale_refund": "Rambursează",
+    "posadm.sale_ask": "Rambursezi vânzarea nr. {number} ({total})? Dai banii înapoi tu, în numerar sau pe terminal; biletele "
+                       "ei devin nevalabile, iar stocul revine.",
+    "posadm.sale_yes": "Da, rambursează {total}",
+    "posadm.sale_done": "Vânzarea nr. {number} a fost rambursată.",
+    "posadm.m_cash": "numerar", "posadm.m_card": "card", "posadm.m_terminal": "card pe terminal",
     "posadm.open_1": "Pe telefonul sau tableta de la intrare, deschide linkul casei (de mai jos sau din codul de mai sus).",
     "posadm.open_2": "Introdu codul de 6 cifre al dispozitivului.",
     "posadm.open_3": "Alege biletele, încasează, iar cumpărătorul primește codul QR pe ecran sau tipărit. Cu „Intră acum”, "
@@ -237,7 +270,40 @@ _ADM_EN = {
     "posadm.code_h": "The code for {name}",
     "posadm.code_link": "On the device, open:",
     "posadm.code_once": "Write the code down now: it is not shown again. A new code ends the old sessions.",
-    "posadm.open_h": "3. Open the till",
+    "posadm.open_h": "4. Open the till",
+    "posadm.items_h": "3. What you sell at the door: snacks, drinks, merch",
+    "posadm.items_p": "Items show in the till under \u201cSnacks and drinks\u201d and \u201cMerch\u201d. Merch with "
+                      "sizes, sold online too, is added in Settings under Merch and shows in the till by itself.",
+    "posadm.items_none": "No items yet.",
+    "posadm.it_name": "Name", "posadm.it_name_ph": "Beer 0.5 l",
+    "posadm.it_cat": "Category", "posadm.cat_concession": "Snacks and drinks", "posadm.cat_merch": "Merch",
+    "posadm.it_price": "Price (RON, VAT included)",
+    "posadm.it_vat": "VAT rate on the fiscal receipt",
+    "posadm.it_vat_hint": "Your accountant confirms the rate; the till only shows it on the sale confirmation.",
+    "posadm.vat_0": "0% (not VAT registered)",
+    "posadm.it_stock": "Stock (empty = not tracked)",
+    "posadm.it_add": "Add the item",
+    "posadm.it_save": "Save", "posadm.it_edit": "Edit", "posadm.it_off": "Take out of the till",
+    "posadm.it_on": "Put back in the till", "posadm.it_cancel": "Cancel",
+    "posadm.it_line": "{price} · VAT {vat} · {stock}",
+    "posadm.it_stock_n": "stock {n}", "posadm.it_stock_free": "stock not tracked",
+    "posadm.it_inactive": "out of the till",
+    "posadm.it_saved": "The item was saved.",
+    "posadm.e_price": "Write the price in lei, for example 12 or 12.50.",
+    "posadm.e_stock": "The stock is a whole number from 0 up, or empty.",
+    "posadm.sales_h": "5. Door sales",
+    "posadm.sales_p": "The latest sales of your tills. For a refund you give the money back yourself (cash or on the "
+                      "terminal); the till voids the tickets and puts the stock back.",
+    "posadm.sales_none": "No door sales yet.",
+    "posadm.sales_load": "Reload",
+    "posadm.sale_line": "{when} · no. {number} · {device} · {method} · {total}",
+    "posadm.sale_refunded": "refunded",
+    "posadm.sale_refund": "Refund",
+    "posadm.sale_ask": "Refund sale no. {number} ({total})? You give the money back yourself, in cash or on the terminal; "
+                       "its tickets stop being valid and the stock goes back.",
+    "posadm.sale_yes": "Yes, refund {total}",
+    "posadm.sale_done": "Sale no. {number} was refunded.",
+    "posadm.m_cash": "cash", "posadm.m_card": "card", "posadm.m_terminal": "card on the terminal",
     "posadm.open_1": "On the phone or tablet at the door, open the till link (below, or from the code above).",
     "posadm.open_2": "Enter the device's 6-digit code.",
     "posadm.open_3": "Pick the tickets, take the money, and the buyer gets the QR code on screen or printed. With "
@@ -915,12 +981,41 @@ class Pos:
       <p class="hint">{L(lang, 'posadm.code_once')}</p>
     </div>
   </section>
+  <section class="card" aria-labelledby="door-items-h">
+    <h2 id="door-items-h">{L(lang, 'posadm.items_h')}</h2>
+    <p class="hint">{L(lang, 'posadm.items_p')}</p>
+    <ul class="list" id="door-items"></ul>
+    <form id="door-item-form" class="door-item-form" novalidate>
+      <div class="field"><label for="door-it-name">{L(lang, 'posadm.it_name')}</label>
+        <input id="door-it-name" type="text" maxlength="80" required placeholder="{pages.esc(pages.tr(lang, 'posadm.it_name_ph'))}"></div>
+      <div class="field"><label for="door-it-cat">{L(lang, 'posadm.it_cat')}</label>
+        <select id="door-it-cat"><option value="concession">{L(lang, 'posadm.cat_concession')}</option>
+          <option value="merch">{L(lang, 'posadm.cat_merch')}</option></select></div>
+      <div class="field"><label for="door-it-price">{L(lang, 'posadm.it_price')}</label>
+        <input id="door-it-price" type="text" inputmode="decimal" maxlength="12" required></div>
+      <div class="field"><label for="door-it-vat">{L(lang, 'posadm.it_vat')}</label>
+        <select id="door-it-vat" aria-describedby="door-it-vat-hint"><option value="2100">21%</option><option value="1100">11%</option>
+          <option value="0">{L(lang, 'posadm.vat_0')}</option></select>
+        <p class="hint" id="door-it-vat-hint">{L(lang, 'posadm.it_vat_hint')}</p></div>
+      <div class="field"><label for="door-it-stock">{L(lang, 'posadm.it_stock')}</label>
+        <input id="door-it-stock" type="number" inputmode="numeric" min="0" max="1000000"></div>
+      <p class="msg" id="door-item-msg" role="status"></p>
+      <button class="btn" type="submit" id="door-it-add">{L(lang, 'posadm.it_add')}</button>
+    </form>
+  </section>
   <section class="card" aria-labelledby="door-open-h">
     <h2 id="door-open-h">{L(lang, 'posadm.open_h')}</h2>
     <ol class="plain">
       <li>{L(lang, 'posadm.open_1')}</li><li>{L(lang, 'posadm.open_2')}</li><li>{L(lang, 'posadm.open_3')}</li>
     </ol>
     <p><a class="btn" id="door-open" href="/pos/">{L(lang, 'posadm.open_btn')}</a></p>
+  </section>
+  <section class="card" aria-labelledby="door-sales-h">
+    <h2 id="door-sales-h">{L(lang, 'posadm.sales_h')}</h2>
+    <p class="hint">{L(lang, 'posadm.sales_p')}</p>
+    <ul class="list" id="door-sales"></ul>
+    <p class="msg" id="door-sales-msg" role="status"></p>
+    <button class="btn small" type="button" id="door-sales-load">{L(lang, 'posadm.sales_load')}</button>
   </section>
 </div>
 <p class="error" id="door-err" role="alert"></p>
