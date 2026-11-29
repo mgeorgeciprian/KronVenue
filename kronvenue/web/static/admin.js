@@ -303,5 +303,26 @@
   }
   $('adm-audit-load').addEventListener('click', function () { audit(1); });
 
+  /* the accountant's export: the previous month by default; the file comes with the token in a header, never in the URL */
+  (function () {
+    var month = $('adm-export-month'), msg = $('adm-export-msg');
+    if (!month) return;
+    var d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - 1);
+    month.value = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2);
+    month.max = new Date().toISOString().slice(0, 7);
+    function get(kind, btn) {
+      msg.textContent = ''; msg.className = 'msg';
+      KV.busy(btn, true);
+      var q = month.value ? '?month=' + encodeURIComponent(month.value) + '&lang=' + KV.lang : '?lang=' + KV.lang;
+      KV.download('/api/admin/v1/export/' + kind + '.csv' + q, { 'Authorization': 'Bearer ' + token() }).then(function (name) {
+        msg.className = 'msg ok'; msg.textContent = t('admin.export_done', { name: name });
+      }, function (e) {
+        msg.className = 'msg bad'; msg.textContent = e.message;
+      }).then(function () { KV.busy(btn, false); });
+    }
+    $('adm-export-invoices').addEventListener('click', function () { get('invoices', this); });
+    $('adm-export-orders').addEventListener('click', function () { get('orders', this); });
+  })();
+
   start();
 })();

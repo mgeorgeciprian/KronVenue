@@ -161,6 +161,11 @@ form .btn.primary { width: 100%; margin-top: 16px; }
 /* payment */
 .big-total { font-size: clamp(2.75rem, 14vw, 4rem); line-height: 1; letter-spacing: -.04em; font-weight: 800; color: var(--accent); margin: 0 0 16px; font-variant-numeric: tabular-nums; }
 .methods { display: grid; gap: 12px; grid-template-columns: 1fr 1fr; margin-bottom: 12px; }
+/* "Admit now": a big tick, the whole row is the target */
+.admit { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 16px; padding: 12px; border: 2px solid var(--line); border-radius: var(--radius); background: var(--bg-2); }
+.admit input { flex: none; width: 28px; height: 28px; margin: 0; accent-color: var(--accent); }
+.admit label { font-weight: 700; cursor: pointer; }
+.admitted-badge { display: inline-block; padding: 4px 10px; border-radius: 6px; border: 2px solid currentColor; font-weight: 800; }
 .methods .btn.big { min-height: 96px; font-size: 1.3rem; }
 
 /* receipt: a paper strip with a torn edge */

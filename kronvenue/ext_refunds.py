@@ -156,8 +156,8 @@ EN = {
 i18n.register("refund.", RO, EN)
 
 
-def _now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
 def email_hint(address: str | None) -> str:
@@ -190,7 +190,7 @@ class Refunds:
         return {r["order_id"]: r for r in rows}
 
     def _save(self, vid, order, *, status, reason, refund_ref="", message="") -> None:
-        now = _now_iso()
+        now = _iso(self.engine.clock())          # the engine's clock: the refund date sits on the same timeline as payments
         self.conn().execute(
             "INSERT INTO order_refunds (order_id, venue_id, event_id, amount_bani, provider, refund_ref, status, reason, "
             "message, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (order_id) DO UPDATE "

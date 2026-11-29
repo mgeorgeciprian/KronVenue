@@ -305,6 +305,10 @@ footer.site .legal-foot a { color: inherit; text-decoration: underline; text-und
 .rf-list > li > span:first-child { flex: 1 1 16rem; min-width: 0; }
 .rf-ask { flex-basis: 100%; }
 .card.rf-cancel { margin-top: var(--s3); border: 2px solid var(--bad); }
+/* door till setup (/door, posadmin.js): the device code is read aloud and typed on another device */
+.door-code-value { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: .2em; margin: var(--s2) 0; }
+#door-devices > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }
+#door-devices > li > span:first-child { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
 
 /* ------------------------------------------------------------------ cards, notes, badges, pills */
 .card {

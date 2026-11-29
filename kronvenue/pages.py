@@ -15,7 +15,7 @@ import json
 import re
 from datetime import datetime, timedelta, timezone
 
-from . import buyer, i18n, legal, pricing  # noqa: F401  (importing buyer registers the buyer.* texts used below)
+from . import accounting, buyer, i18n, legal, pricing  # noqa: F401  (buyer and accounting register texts used below)
 from . import whitelabel_text  # noqa: F401  (registers the wl.* texts: the dashboard links to the site settings page)
 from .i18n import MONTHS, tr
 
@@ -79,7 +79,7 @@ VENUE_MENU = (
                        ("/members", "nav.vm_members", "nav.vm_members_sub"),
                        (None, "nav.vm_hall", "nav.vm_hall_hint"))),
     ("nav.vm_devices", (("/scan/", "nav.vm_scan", "nav.vm_scan_sub"),
-                        ("/pos/", "nav.vm_pos", "nav.vm_pos_sub"),
+                        ("/door", "nav.vm_pos", "nav.vm_pos_sub"),
                         ("/station/", "nav.vm_station", "nav.vm_station_sub"))),
     ("nav.vm_public", (("/brasov/evenimente", "nav.vm_guide", "nav.vm_guide_sub"),)),
 )
@@ -625,11 +625,20 @@ def dashboard_page(lang: str) -> str:
   <h2>{L(lang, 'dash.events')}</h2>
   <p id="none" class="muted" hidden>{L(lang, 'dash.none')} <a href="/start">{L(lang, 'dash.new')}</a></p>
   <ul class="list" id="events"></ul>
+  <section class="card" id="export-box" aria-labelledby="exp-h">
+    <h2 id="exp-h">{L(lang, 'export.h')}</h2>
+    <p class="hint">{L(lang, 'export.p')}</p>
+    <div class="field"><label for="exp-month">{L(lang, 'export.month')}</label>
+      <input id="exp-month" type="month" aria-describedby="exp-msg"></div>
+    <div class="actions"><button class="btn" type="button" id="exp-tickets">{L(lang, 'export.tickets')}</button>
+      <button class="btn" type="button" id="exp-items">{L(lang, 'export.items')}</button></div>
+    <p class="msg" id="exp-msg" role="status"></p>
+  </section>
 </div>
 <p class="error" id="board-err" role="alert"></p>
 """
     return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js", "consentdash.js", "pricesdash.js", "legaldash.js",
-                                                         "refundsdash.js"),
+                                                         "refundsdash.js", "exportdash.js"),
                   noindex=True, page="dashboard", styles=("prices.css",))
 
 
@@ -754,7 +763,7 @@ _NAV_RO = {
     "nav.vm_members": "Membri", "nav.vm_members_sub": "Programul de fidelitate",
     "nav.vm_hall": "Proiectarea sălii", "nav.vm_hall_hint": "Se deschide din rândul evenimentului, în Panou.",
     "nav.vm_scan": "Scanner", "nav.vm_scan_sub": "Biletele la intrare",
-    "nav.vm_pos": "Casa (POS)", "nav.vm_pos_sub": "Vânzări la ușă: bilete, merch, bar",
+    "nav.vm_pos": "Casa (POS)", "nav.vm_pos_sub": "Vânzări la ușă: plăți, dispozitive, deschide casa",
     "nav.vm_station": "Stație", "nav.vm_station_sub": "Vouchere la bar și la masa de merch",
     "nav.vm_guide": "Ghid Brașov", "nav.vm_guide_sub": "Evenimentele din oraș",
 }
@@ -768,7 +777,7 @@ _NAV_EN = {
     "nav.vm_members": "Members", "nav.vm_members_sub": "The loyalty programme",
     "nav.vm_hall": "Hall designer", "nav.vm_hall_hint": "Open it from the event's row on the Dashboard.",
     "nav.vm_scan": "Scanner", "nav.vm_scan_sub": "Tickets at the door",
-    "nav.vm_pos": "Till (POS)", "nav.vm_pos_sub": "Door sales: tickets, merch, bar",
+    "nav.vm_pos": "Till (POS)", "nav.vm_pos_sub": "Door sales: payments, devices, open the till",
     "nav.vm_station": "Station", "nav.vm_station_sub": "Vouchers at the bar and the merch table",
     "nav.vm_guide": "Brașov guide", "nav.vm_guide_sub": "Events in town",
 }

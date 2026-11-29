@@ -110,6 +110,29 @@
     if (on) btn.setAttribute('aria-busy', 'true'); else btn.removeAttribute('aria-busy');
   }
 
+  /* download(url, headers) -> Promise of the file name: fetches a file (an export) with the caller's headers and saves it
+     under the name the server gives (Content-Disposition). A refusal rejects with the server's message. */
+  function download(url, headers) {
+    return fetch(url, { headers: headers || {}, credentials: 'same-origin', cache: 'no-store' }).then(function (res) {
+      if (!res.ok) {
+        return res.json().catch(function () { return null; }).then(function (d) {
+          throw new Error((d && d.message) || t('js.err_generic'));
+        });
+      }
+      var cd = res.headers.get('Content-Disposition') || '', m = /filename="([^"]+)"/.exec(cd);
+      var name = m ? m[1] : 'export.csv';
+      return res.blob().then(function (blob) {
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = name;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+        return name;
+      });
+    }, function () { throw new Error(t('js.err_network')); });
+  }
+
   function randomId() {
     if (window.crypto && crypto.randomUUID) return 'kv-' + crypto.randomUUID();
     var a = new Uint8Array(16); crypto.getRandomValues(a);
@@ -203,5 +226,5 @@
   }
 
   window.KV = { lang: lang, t: t, $: $, money: money, when: when, store: store, KEY: KEY, api: api, errMsg: errMsg, copy: copy, randomId: randomId, h: h,
-                toast: toast, busy: busy };
+                toast: toast, busy: busy, download: download };
 })();

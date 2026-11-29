@@ -1332,3 +1332,12 @@ class Engine:
         for oid in pending:
             self.cancel_order(oid)
         return self._event_dict(self._event_row(self._conn(), event_id))
+
+    def admit_order(self, order_id) -> int:
+        """A door sale whose buyer walks in now: every valid, unused ticket of the PAID order is marked used, as if
+        scanned (the scanner then answers 'already used', so the QR cannot be handed to someone else). Returns how
+        many tickets were marked; repeating changes nothing."""
+        with self._tx() as c:
+            return c.execute("UPDATE tickets SET used_at = ? WHERE order_id = ? AND void = 0 AND used_at IS NULL AND "
+                             "EXISTS (SELECT 1 FROM orders WHERE id = ? AND status = 'paid')",
+                             (_iso(self._now()), str(order_id), str(order_id))).rowcount

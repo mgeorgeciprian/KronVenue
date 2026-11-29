@@ -283,9 +283,12 @@
     $('pay-status').textContent = '';
     $('pay-card').disabled = !m.card;
     $('pay-cash').disabled = !m.cash;
+    /* "Admit now" only when the cart has tickets */
+    $('pay-admit-wrap').hidden = !cartLines().some(function (l) { return l.kind === 'ticket'; });
     if (!m.card) notes.push(t('pos.pay_no_card'));
     if (!m.cash) notes.push(t('pos.pay_cash_off'));
-    if (m.card && m.test_mode) notes.push(t('pos.pay_test_note'));
+    if (m.card_kind === 'terminal') notes.push(t('pos.pay_terminal_note'));
+    else if (m.card && m.test_mode) notes.push(t('pos.pay_test_note'));
     $('pay-note').textContent = notes.join(' ');
     show('pay');
   }
@@ -306,7 +309,8 @@
     $('pay-error').textContent = '';
     $('pay-status').textContent = t('pos.pay_working');
     if (!state.saleKey) state.saleKey = KV.randomId();
-    var body = { idempotency_key: state.saleKey, method: method, tickets: [], items: [] };
+    var body = { idempotency_key: state.saleKey, method: method, tickets: [], items: [],
+                 admit: !$('pay-admit-wrap').hidden && $('pay-admit').checked };
     lines.forEach(function (l) {
       if (l.kind === 'ticket') {
         var parts = l.id.split('|');
@@ -378,7 +382,7 @@
     meta.appendChild(metaRow(t('pos.receipt_no'), rc.number));
     meta.appendChild(metaRow(t('pos.receipt_when'), KV.when(rc.issued_at)));
     if (rc.venue && rc.venue.name) meta.appendChild(metaRow(rc.venue.name, [rc.venue.city, rc.venue.company_tax_id].filter(Boolean).join(' - ')));
-    meta.appendChild(metaRow(t('pos.receipt_method'), t('pos.method_' + rc.method)));
+    meta.appendChild(metaRow(t('pos.receipt_method'), rc.card_terminal ? t('pos.method_terminal') : t('pos.method_' + rc.method)));
     $('receipt-refunded').hidden = rc.status !== 'refunded';
     rc.lines.forEach(function (l) {
       var name = l.type === 'ticket' ? l.title + (l.ticket_category ? ' · ' + (l['category_' + KV.lang] || l.category_ro) : '') : l.name;
@@ -405,6 +409,7 @@
       if (drawQr(qr, tk.token)) kids.push(qr);
       else kids.push(h('p', {}, t('pos.receipt_noqr')));
       if (tk.void) kids.push(h('p', { 'class': 'refunded-badge' }, t('pos.receipt_void')));
+      else if (tk.admitted) kids.push(h('p', { 'class': 'admitted-badge' }, t('pos.receipt_admitted')));
       kids.push(h('code', { 'class': 'code' }, tk.token));
       tickets.appendChild(h('li', { 'class': 'ticket' + (tk.void ? ' void' : '') }, kids));
     });

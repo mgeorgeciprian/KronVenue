@@ -196,6 +196,31 @@ non-trial events), `gross_bani`, `buyer_fees_bani`, `commission_bani`, `flat_fee
 curl -sS "$KV/usage?month=2026-11&per_page=100" -H "Authorization: Bearer $KV_ADMIN_TOKEN"
 ```
 
+### GET /export/invoices.csv and /export/orders.csv (scope usage:read)
+
+The accountant's monthly files (`kronvenue/accounting.py`), also behind the "Export for the accountant" card on `/admin`.
+`?month=YYYY-MM` is a **Romanian** calendar month (Europe/Bucharest); without it, the current month. CSV in UTF-8 with a
+BOM, `;` between fields, CRLF, amounts in RON with a decimal comma: they open as they are in a Romanian Excel. Text cells
+that a spreadsheet could run as a formula get a leading apostrophe.
+
+- `invoices.csv` (`kronvenue-facturare-YYYY-MM.csv`): one row per venue with a sale, a refund or the Brand plan in the
+  month. Venue name, CUI, address, city, owner e-mail; online orders, tickets, value, processing fees and commission
+  (KronVenue's part, withheld by Stripe); door tickets, value and commission (invoiced, paid by bank transfer); the Brand
+  plan (100 RON when the plan was active on any day of the month); credits for refunds made in the month (negative);
+  then the net withheld through Stripe, what to collect by transfer, and KronVenue's total.
+- `orders.csv` (`kronvenue-comenzi-YYYY-MM.csv`): every ticket sale PAID in the month and every refund MADE in it (amounts
+  negative), online and at the door: date (Romanian time), kind, channel, payment method, venue, event, the order's
+  opaque reference (never its id, which opens the tickets), the payment reference (`pi_...` or the door sale number),
+  tickets, value, processing fee, commission, free-trial flag.
+
+A sale stays in the month it was paid in whatever happens to it later, and a refund is its own line in its own month, so
+an exported month never changes. No buyer data (names, e-mails, phones) is in either file. The legal company name is not
+collected at sign-up: look it up by CUI.
+
+```sh
+curl -sS -o facturare.csv "$KV/export/invoices.csv?month=2026-11" -H "Authorization: Bearer $KV_ADMIN_TOKEN"
+```
+
 ### GET /payment-issues (scope usage:read)
 
 Second payments on orders that were already paid: the payment webhook brought a **new** event (`psp_event_id`) with a

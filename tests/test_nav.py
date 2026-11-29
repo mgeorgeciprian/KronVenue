@@ -18,7 +18,7 @@ from kronvenue import i18n, pages  # noqa: E402
 
 WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "kronvenue", "web", "static")
 
-MENU_LINKS = ["/dashboard", "/settings", "/site", "/prices", "/members", "/scan/", "/pos/", "/station/", "/brasov/evenimente"]
+MENU_LINKS = ["/dashboard", "/settings", "/site", "/prices", "/members", "/scan/", "/door", "/station/", "/brasov/evenimente"]
 
 
 class _Nav(HTMLParser):

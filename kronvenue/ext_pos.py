@@ -9,6 +9,7 @@ The merch variants of ext_bundles (merch_variants: sizes, formats) are listed in
 SAME stock row as the online shop (a conditional UPDATE in the sale's transaction); a failed sale or a refund puts them back.
 
 Venue manager (header X-Venue-Key)
+  GET/PUT    /api/pos/settings         {cash, terminal, fiscal_ack}: how the door takes money (page /door)
   GET/POST   /api/pos/items            GET/PUT/PATCH/DELETE /api/pos/items/{id}   (DELETE = deactivate)
   GET/POST   /api/pos/devices          POST /api/pos/devices/{id}/code (new code, ends sessions)
   DELETE     /api/pos/devices/{id}     (revokes the device and its sessions)
@@ -19,14 +20,20 @@ POS staff (header Authorization: Bearer <session>, from a 6-digit device code)
   POST /api/pos/login {venue_id, device_code}   POST /api/pos/logout   GET /api/pos/catalog   GET /api/pos/shift
   POST /api/pos/sales {idempotency_key, method: card|cash, tickets: [{event_id, qty}], items: [{item_id, qty}]}
   GET  /api/pos/sales/{id}  (receipt of a sale of the same venue)
-Page: /pos/ (web/pos/*).
+Pages: /pos/ (web/pos/*, the till for staff), /door (the manager's setup: payments, devices; posadmin.js).
 
 How a sale stays safe
   1. One transaction decrements item stock with conditional UPDATEs (never below zero) and writes a 'pending' sale.
   2. Tickets go through the ENGINE (reserve, then confirm_paid with psp_event_id 'pos-<sale id>'), so stock is shared
      with online sales and the oversell guard is the engine's own. No buyer fee is charged at the door; the
      commission rules stay the engine's.
-  3. Card: approved through the payment provider (see `_charge_card`). Cash: only with KRONVENUE_POS_CASH=1.
+  3. How the money is taken is the venue's choice (pos_settings, set on /door with the fiscal-receipt confirmation):
+     cash, or a card on the venue's OWN terminal; both are recorded, the money never passes through KronVenue and the
+     venue issues the fiscal receipt with its own cash register. Without the venue's terminal, a card needs a provider
+     that can charge a card present (`pos_charge`), or the fake provider in test mode. KRONVENUE_POS_CASH=1 still
+     allows cash for every venue of the server.
+  5. `"admit": true` on a sale marks its tickets as used at once (the buyer walks in): the door count is right and the
+     QR cannot be passed to someone else.
   4. Any failure undoes everything (hold released, stock restored, pending row dropped). A sale stuck in 'pending'
      (process died) is undone by the sweeper after STALE_SALE_SECONDS.
 """
@@ -95,9 +102,13 @@ _RO = {
     "pos.qty_less": "Mai puțin: {name}", "pos.qty_more": "Mai mult: {name}",
     "pos.pay_h": "Plată", "pos.pay_due": "De plătit", "pos.pay_choose": "Alege metoda de plată.",
     "pos.pay_card": "Card", "pos.pay_cash": "Numerar",
-    "pos.pay_cash_off": "Numerarul este dezactivat: regulile pentru casa de marcat nu sunt rezolvate încă.",
+    "pos.pay_cash_off": "Numerarul nu este pornit: managerul îl poate porni din Panou, la Casa de la ușă.",
+    "pos.pay_terminal_note": "Card: încasează întâi suma pe terminalul locației, apoi apasă Card.",
+    "pos.pay_admit": "Intră acum: biletele se marchează scanate (cumpărătorul intră direct).",
+    "pos.receipt_admitted": "A intrat",
+    "pos.method_terminal": "Card (terminalul locației)",
     "pos.pay_test_note": "Mod test: plata cu cardul este simulată, nu se mută bani.",
-    "pos.pay_no_card": "Plata cu cardul nu este disponibilă pe acest server.",
+    "pos.pay_no_card": "Cardul nu este pornit: managerul poate porni plata pe terminalul locației din Panou, la Casa de la ușă.",
     "pos.pay_working": "Se procesează vânzarea...", "pos.btn_back_cart": "Înapoi la coș",
     # --- receipt
     "pos.receipt_h": "Confirmare vânzare",
@@ -160,6 +171,80 @@ _RO = {
     "pos.v_range": "Valoarea trebuie să fie un număr întreg între {lo} și {hi}.",
 }
 
+# --- the manager's page /door (posadmin.js)
+_ADM_RO = {
+    "posadm.h": "Casa de la ușă",
+    "posadm.lead": "Vinde bilete, merch și băuturi la intrare de pe orice telefon sau tabletă. Biletele vândute la ușă "
+                   "sunt aceleași ca online: un singur stoc, fără vânzări peste capacitate.",
+    "posadm.login": "Intră mai întâi în Panou cu cheia locației.", "posadm.login_link": "Mergi la Panou",
+    "posadm.pay_h": "1. Cum încasezi la ușă",
+    "posadm.pay_p": "Banii încasați la ușă nu trec prin KronVenue: îi primești direct, în numerar sau pe terminalul tău "
+                    "de card. Casa KronVenue înregistrează vânzarea și emite biletele. Comisionul pentru biletele "
+                    "vândute la ușă se facturează lunar.",
+    "posadm.cash": "Numerar",
+    "posadm.terminal": "Card, pe terminalul locației (POS-ul băncii tale)",
+    "posadm.ack": "Confirm că emitem bonul fiscal cu casa de marcat a locației pentru fiecare vânzare la ușă. Confirmarea "
+                  "KronVenue nu este bon fiscal.",
+    "posadm.save": "Salvează",
+    "posadm.saved": "Salvat. Casa vede schimbarea la următoarea vânzare.",
+    "posadm.e_input": "Trimite cash și terminal ca true sau false.",
+    "posadm.e_ack": "Ca să pornești numerarul sau cardul, bifează confirmarea despre bonul fiscal.",
+    "posadm.dev_h": "2. Dispozitivele casei",
+    "posadm.dev_p": "Fiecare telefon sau tabletă de la intrare are un nume și un cod de 6 cifre. Codul se vede o singură "
+                    "dată; dacă îl pierzi, generezi altul.",
+    "posadm.dev_name": "Numele dispozitivului", "posadm.dev_ph": "Intrare principală",
+    "posadm.dev_add": "Adaugă dispozitiv",
+    "posadm.dev_none": "Niciun dispozitiv încă.",
+    "posadm.dev_last": "ultima intrare: {when}", "posadm.dev_never": "nu a intrat încă",
+    "posadm.dev_code": "Cod nou", "posadm.dev_remove": "Scoate",
+    "posadm.dev_removed": "Dispozitivul a fost scos; sesiunile lui s-au închis.",
+    "posadm.code_h": "Codul pentru {name}",
+    "posadm.code_link": "Pe dispozitiv, deschide:",
+    "posadm.code_once": "Notează codul acum: nu se mai afișează. Un cod nou închide sesiunile vechi.",
+    "posadm.open_h": "3. Deschide casa",
+    "posadm.open_1": "Pe telefonul sau tableta de la intrare, deschide linkul casei (de mai jos sau din codul de mai sus).",
+    "posadm.open_2": "Introdu codul de 6 cifre al dispozitivului.",
+    "posadm.open_3": "Alege biletele, încasează, iar cumpărătorul primește codul QR pe ecran sau tipărit. Cu „Intră acum”, "
+                     "biletele se marchează direct ca scanate.",
+    "posadm.open_btn": "Deschide casa",
+}
+_ADM_EN = {
+    "posadm.h": "Door till",
+    "posadm.lead": "Sell tickets, merch and drinks at the door from any phone or tablet. Door tickets are the same as "
+                   "online ones: one stock, no selling over capacity.",
+    "posadm.login": "Sign in to the Dashboard first, with the venue key.", "posadm.login_link": "Go to the Dashboard",
+    "posadm.pay_h": "1. How you take money at the door",
+    "posadm.pay_p": "Money taken at the door does not go through KronVenue: you get it directly, in cash or on your own "
+                    "card terminal. The KronVenue till records the sale and issues the tickets. The commission on door "
+                    "tickets is invoiced monthly.",
+    "posadm.cash": "Cash",
+    "posadm.terminal": "Card, on the venue's terminal (your bank's card reader)",
+    "posadm.ack": "We confirm that we issue the fiscal receipt with the venue's cash register for every door sale. The "
+                  "KronVenue confirmation is not a fiscal receipt.",
+    "posadm.save": "Save",
+    "posadm.saved": "Saved. The till sees the change at its next sale.",
+    "posadm.e_input": "Send cash and terminal as true or false.",
+    "posadm.e_ack": "To turn on cash or card, tick the fiscal receipt confirmation.",
+    "posadm.dev_h": "2. Till devices",
+    "posadm.dev_p": "Every phone or tablet at the door has a name and a 6-digit code. The code shows once; if you lose "
+                    "it, make a new one.",
+    "posadm.dev_name": "Device name", "posadm.dev_ph": "Main entrance",
+    "posadm.dev_add": "Add device",
+    "posadm.dev_none": "No devices yet.",
+    "posadm.dev_last": "last sign-in: {when}", "posadm.dev_never": "not signed in yet",
+    "posadm.dev_code": "New code", "posadm.dev_remove": "Remove",
+    "posadm.dev_removed": "The device was removed; its sessions are closed.",
+    "posadm.code_h": "The code for {name}",
+    "posadm.code_link": "On the device, open:",
+    "posadm.code_once": "Write the code down now: it is not shown again. A new code ends the old sessions.",
+    "posadm.open_h": "3. Open the till",
+    "posadm.open_1": "On the phone or tablet at the door, open the till link (below, or from the code above).",
+    "posadm.open_2": "Enter the device's 6-digit code.",
+    "posadm.open_3": "Pick the tickets, take the money, and the buyer gets the QR code on screen or printed. With "
+                     "\u201cAdmit now\u201d the tickets are marked as scanned straight away.",
+    "posadm.open_btn": "Open the till",
+}
+
 _EN = {
     "pos.title": "Point of sale", "pos.brand": "KronVenue POS", "pos.skip": "Skip to content",
     "pos.login_h": "POS login",
@@ -179,9 +264,13 @@ _EN = {
     "pos.qty_less": "Less: {name}", "pos.qty_more": "More: {name}",
     "pos.pay_h": "Payment", "pos.pay_due": "Amount due", "pos.pay_choose": "Choose the payment method.",
     "pos.pay_card": "Card", "pos.pay_cash": "Cash",
-    "pos.pay_cash_off": "Cash is turned off: the cash-register rules are not settled yet.",
+    "pos.pay_cash_off": "Cash is not turned on: the manager can turn it on in the Dashboard, under Door till.",
+    "pos.pay_terminal_note": "Card: first take the amount on the venue's terminal, then press Card.",
+    "pos.pay_admit": "Admit now: the tickets are marked as scanned (the buyer walks straight in).",
+    "pos.receipt_admitted": "Admitted",
+    "pos.method_terminal": "Card (venue terminal)",
     "pos.pay_test_note": "Test mode: card payments are simulated, no money moves.",
-    "pos.pay_no_card": "Card payments are not available on this server.",
+    "pos.pay_no_card": "Card is not turned on: the manager can turn on payments on the venue's terminal in the Dashboard, under Door till.",
     "pos.pay_working": "Processing the sale...", "pos.btn_back_cart": "Back to cart",
     "pos.receipt_h": "Sale receipt",
     "pos.receipt_label": "Not a fiscal receipt / Nu este bon fiscal",
@@ -242,6 +331,7 @@ _EN = {
 
 if "pos.title" not in i18n.RO:  # import-time registration; guarded so a reload cannot raise
     i18n.register("pos.", _RO, _EN)
+    i18n.register("posadm.", _ADM_RO, _ADM_EN)
 
 
 # --------------------------------------------------------------------------- schema
@@ -300,6 +390,13 @@ CREATE TABLE IF NOT EXISTS pos_sales (
 );
 CREATE INDEX IF NOT EXISTS pos_sales_venue ON pos_sales (venue_id, created_at);
 CREATE INDEX IF NOT EXISTS pos_sales_device ON pos_sales (device_id, created_at);
+CREATE TABLE IF NOT EXISTS pos_settings (
+  venue_id      TEXT PRIMARY KEY REFERENCES venues(id),
+  cash          INTEGER NOT NULL DEFAULT 0 CHECK (cash IN (0, 1)),
+  terminal      INTEGER NOT NULL DEFAULT 0 CHECK (terminal IN (0, 1)),
+  fiscal_ack_at TEXT,
+  updated_at    TEXT NOT NULL
+);
 """
 
 
@@ -436,8 +533,28 @@ class Pos:
     def now_s(self) -> str:
         return _iso(self.now())
 
-    def cash_enabled(self) -> bool:
-        return str(self.app.env.get(CASH_ENV, "")).strip() == "1"
+    def door_settings(self, venue_id: str) -> dict:
+        r = self.conn().execute("SELECT * FROM pos_settings WHERE venue_id = ?", (venue_id,)).fetchone()
+        return {"cash": bool(r and r["cash"]), "terminal": bool(r and r["terminal"]),
+                "fiscal_ack_at": r["fiscal_ack_at"] if r else None}
+
+    def cash_enabled(self, venue_id: str | None = None) -> bool:
+        """Cash for this venue: its own setting (/door), or KRONVENUE_POS_CASH=1 for every venue of the server."""
+        if str(self.app.env.get(CASH_ENV, "")).strip() == "1":
+            return True
+        return venue_id is not None and self.door_settings(venue_id)["cash"]
+
+    def card_kind(self, venue_id: str) -> str | None:
+        """'terminal' (the venue's own card terminal: recorded, no money through KronVenue), 'integrated' (a provider
+        with a card-present charge), 'test' (the fake provider in test mode) or None (no card at this door)."""
+        if self.door_settings(venue_id)["terminal"]:
+            return "terminal"
+        p = self.app.provider
+        if p is not None and callable(getattr(p, "pos_charge", None)):
+            return "integrated"
+        if p is not None and getattr(p, "name", "") == "fake" and self.app.test_mode():
+            return "test"
+        return None
 
     def code_hash(self, venue_id: str, code: str) -> str:
         """Keyed hash of a device code (10^6 codes: a bare hash would be brute-forceable from a leaked database).
@@ -548,11 +665,12 @@ class Pos:
                     continue
                 for t in order.get("tickets", []):  # only a paid order lists tickets: a refunded one lists none
                     tk = {"ticket_id": t["id"], "event_id": ln["event_id"], "title": ln["title"],
-                          "token": t["token"], "void": t["void"]}
+                          "token": t["token"], "void": t["void"], "admitted": bool(t.get("used_at"))}
                     if t.get("category"):           # price cards: the ticket's category (and "check ID")
                         tk["category"] = t["category"]
                     tickets.append(tk)
         return {"number": sale["number"], "sale_id": sale["id"], "status": sale["status"], "method": sale["method"],
+                "card_terminal": row["payment_ref"] == "terminal",
                 "issued_at": sale["paid_at"] or sale["created_at"], "refunded_at": sale["refunded_at"],
                 "venue": {"name": venue.get("name"), "address": venue.get("address"), "city": venue.get("city"),
                           "company_tax_id": venue.get("company_tax_id")},
@@ -736,6 +854,80 @@ class Pos:
             c.execute("DELETE FROM pos_sessions WHERE device_id = ?", (device_id,))
         return json_response({"id": device_id, "active": False})
 
+    # ------------------------------------------------------------------ manager: how the door takes money
+    def settings_view(self, vid: str) -> dict:
+        s = self.door_settings(vid)
+        p = self.app.provider
+        return {**s, "cash_server": str(self.app.env.get(CASH_ENV, "")).strip() == "1",
+                "card_integrated": p is not None and callable(getattr(p, "pos_charge", None)),
+                "test_mode": self.app.test_mode(), "venue_id": vid}
+
+    def api_settings_get(self, req):
+        return json_response(self.settings_view(self.venue(req)))
+
+    def api_settings_put(self, req):
+        """{cash: bool, terminal: bool, fiscal_ack: bool}. Turning either on needs fiscal_ack: the venue confirms it issues
+        the fiscal receipt with its own cash register for every door sale (venue contract art. 5.4)."""
+        vid = self.venue(req)
+        b = req.json()
+        cash, terminal, ack = b.get("cash"), b.get("terminal"), b.get("fiscal_ack", False)
+        if not isinstance(cash, bool) or not isinstance(terminal, bool) or not isinstance(ack, bool):
+            raise ApiError(400, "bad_input", "posadm.e_input")
+        if (cash or terminal) and not ack:
+            raise ApiError(400, "bad_input", "posadm.e_ack")
+        now = self.now_s()
+        with self.tx() as c:
+            c.execute("INSERT INTO pos_settings (venue_id, cash, terminal, fiscal_ack_at, updated_at) VALUES (?, ?, ?, ?, ?) "
+                      "ON CONFLICT (venue_id) DO UPDATE SET cash = excluded.cash, terminal = excluded.terminal, "
+                      "fiscal_ack_at = COALESCE(excluded.fiscal_ack_at, pos_settings.fiscal_ack_at), updated_at = excluded.updated_at",
+                      (vid, int(cash), int(terminal), now if ack else None, now))
+        return json_response(self.settings_view(vid))
+
+    def page_door(self, req):
+        lang = req.lang
+        L = pages.L
+        body = f"""
+<h1>{L(lang, 'posadm.h')}</h1>
+<p class="lead">{L(lang, 'posadm.lead')}</p>
+<section id="door-login" class="card" hidden><p>{L(lang, 'posadm.login')} <a href="/dashboard">{L(lang, 'posadm.login_link')}</a></p></section>
+<div id="door-board" hidden>
+  <section class="card" aria-labelledby="door-pay-h">
+    <h2 id="door-pay-h">{L(lang, 'posadm.pay_h')}</h2>
+    <p class="hint">{L(lang, 'posadm.pay_p')}</p>
+    <div class="field check"><input id="door-cash" type="checkbox"><label for="door-cash">{L(lang, 'posadm.cash')}</label></div>
+    <div class="field check"><input id="door-terminal" type="checkbox"><label for="door-terminal">{L(lang, 'posadm.terminal')}</label></div>
+    <div class="field check"><input id="door-ack" type="checkbox" aria-describedby="door-pay-msg"><label for="door-ack">{L(lang, 'posadm.ack')}</label></div>
+    <p class="msg" id="door-pay-msg" role="status"></p>
+    <button class="btn primary" type="button" id="door-pay-save">{L(lang, 'posadm.save')}</button>
+  </section>
+  <section class="card" aria-labelledby="door-dev-h">
+    <h2 id="door-dev-h">{L(lang, 'posadm.dev_h')}</h2>
+    <p class="hint">{L(lang, 'posadm.dev_p')}</p>
+    <ul class="list" id="door-devices"></ul>
+    <div class="field"><label for="door-dev-name">{L(lang, 'posadm.dev_name')}</label>
+      <input id="door-dev-name" type="text" maxlength="60" placeholder="{pages.esc(pages.tr(lang, 'posadm.dev_ph'))}" aria-describedby="door-dev-msg"></div>
+    <button class="btn" type="button" id="door-dev-add">{L(lang, 'posadm.dev_add')}</button>
+    <p class="msg" id="door-dev-msg" role="status"></p>
+    <div class="card note" id="door-code" hidden tabindex="-1" role="group" aria-labelledby="door-code-h">
+      <h3 id="door-code-h"></h3>
+      <p class="door-code-value mono" id="door-code-value"></p>
+      <p>{L(lang, 'posadm.code_link')} <a id="door-code-link" href="/pos/"></a></p>
+      <p class="hint">{L(lang, 'posadm.code_once')}</p>
+    </div>
+  </section>
+  <section class="card" aria-labelledby="door-open-h">
+    <h2 id="door-open-h">{L(lang, 'posadm.open_h')}</h2>
+    <ol class="plain">
+      <li>{L(lang, 'posadm.open_1')}</li><li>{L(lang, 'posadm.open_2')}</li><li>{L(lang, 'posadm.open_3')}</li>
+    </ol>
+    <p><a class="btn" id="door-open" href="/pos/">{L(lang, 'posadm.open_btn')}</a></p>
+  </section>
+</div>
+<p class="error" id="door-err" role="alert"></p>
+"""
+        markup = pages.layout(lang, i18n.tr(lang, "posadm.h"), body, scripts=("posadmin.js",), noindex=True, page="door")
+        return self.app.page(req, markup, private=True)
+
     # ------------------------------------------------------------------ staff: login
     def api_login(self, req):
         self.app.rl["login_fail"].check(req.ip)
@@ -813,7 +1005,8 @@ class Pos:
         return json_response({
             "venue": {"id": vid, "name": venue.get("name")}, "device": {"id": s["device_id"], "name": s["device_name"]},
             "items": items, "events": self.todays_events(vid), "now": self.now_s(),
-            "methods": {"card": self._card_ready(), "cash": self.cash_enabled(), "test_mode": self.app.test_mode()}})
+            "methods": {"card": self.card_kind(vid) is not None, "card_kind": self.card_kind(vid),
+                        "cash": self.cash_enabled(vid), "test_mode": self.app.test_mode()}})
 
     # ------------------------------------------------------------------ sales
     @staticmethod
@@ -988,13 +1181,16 @@ class Pos:
             ln["unit_price_bani"] = ln["total_bani"] // ln["qty"] if ln["qty"] else 0
         return orders
 
-    def _charge_card(self, sale_id: str, total: int, body: dict) -> str:
+    def _charge_card(self, sale_id: str, total: int, body: dict, venue_id: str) -> str:
         """Approve a card payment through the provider interface and return the payment reference.
 
         The PaymentProvider interface has no card-present charge, so a provider may offer an optional
         `pos_charge(sale) -> {"approved": bool, "psp_ref": str}` (card terminal). The FakeProvider in test mode
         approves (a request with "test_card": "decline" is declined). Any other provider without that method makes
-        card sales unavailable: a sale is never marked paid without evidence of payment."""
+        card sales unavailable: a sale is never marked paid without evidence of payment. A venue that takes cards on its OWN
+        terminal (/door) records the sale as paid on its word, like cash: the reference is then 'terminal'."""
+        if self.card_kind(venue_id) == "terminal":
+            return "terminal"
         p = self.app.provider
         if p is None or not self._card_ready():
             raise ApiError(503, "payments_unavailable", "pos.err_card_unavailable")
@@ -1066,8 +1262,11 @@ class Pos:
         method = b.get("method")
         if method not in METHODS:
             raise ApiError(400, "bad_input", "pos.v_method")
-        if method == "cash" and not self.cash_enabled():
+        if method == "cash" and not self.cash_enabled(vid):
             raise ApiError(403, "cash_disabled", "pos.err_cash_disabled")
+        admit = b.get("admit", False)
+        if not isinstance(admit, bool):
+            raise ApiError(400, "bad_input", "pos.err_bad_cart")
         tickets, items = self._parse_cart(b)
         sig = json.dumps([method, sorted(tickets.items()), sorted(items.items())], separators=(",", ":"))
         self.sweep()
@@ -1098,7 +1297,7 @@ class Pos:
                 c.execute("UPDATE pos_sales SET lines = ?, subtotal_bani = ? WHERE id = ? AND status = 'pending'",
                           (json.dumps(lines, separators=(",", ":")), total, sale_id))
             if total > 0 and method == "card":
-                card_ref = self._charge_card(sale_id, total, b)
+                card_ref = self._charge_card(sale_id, total, b, vid)
             for o in orders:
                 if o["status"] == "paid":  # free tickets: the engine confirmed them at reserve time
                     continue
@@ -1113,10 +1312,16 @@ class Pos:
                     raise ApiError(409, "in_progress", "pos.err_sale_in_progress")
                 row = c.execute("SELECT * FROM pos_sales WHERE id = ?", (sale_id,)).fetchone()
         except BaseException:
-            if card_ref is not None:
+            if card_ref is not None and card_ref != "terminal":   # the venue's own terminal: the staff refunds it there
                 self._reverse_card(sale_id, card_ref)
             self._abort(sale_id, vid, orders)
             raise
+        if admit:                     # the buyer walks in now: the tickets count as scanned
+            for o in orders:
+                try:
+                    self.engine.admit_order(o["order_id"])
+                except EngineError as e:
+                    log.error("pos admit failed: %s", e.code)
         return self.sale_response(row, req.lang, 201)
 
     def _reverse_card(self, sale_id: str, ref: str) -> None:
@@ -1305,4 +1510,7 @@ def routes(app):
         ("POST", rf"/api/pos/devices/{i}/code", pos.api_device_code),
         ("DELETE", rf"/api/pos/devices/{i}", pos.api_device_delete),
         ("GET", rf"/api/pos/devices/{i}/shift-report", pos.api_device_report),
+        ("GET", r"/api/pos/settings", pos.api_settings_get),
+        ("PUT", r"/api/pos/settings", pos.api_settings_put),
+        ("GET", r"/door", pos.page_door),
     ]

@@ -15,6 +15,8 @@ webhook verification); the routes are not in /api/openapi.json (tests/test_apido
     GET    /api/admin/v1/plans/expiring?days=N    venues:read
     GET    /api/admin/v1/usage?month=YYYY-MM      usage:read    per venue: events, tickets, gross, fees, commission, flat fees
     GET    /api/admin/v1/payment-issues           usage:read    second payments on paid orders (status, venue, paging)
+    GET    /api/admin/v1/export/invoices.csv      usage:read    ?month=YYYY-MM: per venue, the basis of KronVenue's invoice
+    GET    /api/admin/v1/export/orders.csv        usage:read    ?month=YYYY-MM: every sale and refund (kronvenue/accounting.py)
     GET    /api/admin/v1/audit                    audit:read    newest first, paginated
     GET    /api/admin/v1/webhooks                 webhooks:manage
     POST   /api/admin/v1/webhooks                 webhooks:manage  {url, events?} -> the signing secret, once
@@ -35,10 +37,10 @@ import unicodedata
 from datetime import date, datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from . import admin_auth, admin_text, db, i18n, pages, pricing, whitelabel  # noqa: F401  (admin_text: the admin.* texts)
+from . import accounting, admin_auth, admin_text, db, i18n, pages, pricing, whitelabel  # noqa: F401  (admin_text: the admin.* texts)
 from . import admin_webhooks as wh
 from .admin_auth import IDEM_RE, Caller, iso, transaction, write_audit
-from .api import ApiError, Response, json_response
+from .api import ApiError, Response, json_response  # noqa: F401
 
 log = logging.getLogger("kronvenue.admin")
 L, esc, tr = pages.L, pages.esc, i18n.tr
@@ -398,18 +400,20 @@ class Admin:
             u["total_due_bani"] = u["commission_bani"] + u["flat_fees_bani"]
         return out
 
-    def usage(self, req, who: Caller):
-        q = self.query(req, {"month", "page", "per_page"})
-        page, per = self.paging(q)
+    def month_param(self, q: dict) -> tuple[int, int]:
         raw = q.get("month")
         if raw:
             m = MONTH_RE.fullmatch(raw)
             if not m:
                 raise BadInput("admin.err_query", "month", name="month")
-            year, month = int(m.group(1)), int(m.group(2))
-        else:
-            now = datetime.fromtimestamp(self.now(), tz=timezone.utc)
-            year, month = now.year, now.month
+            return int(m.group(1)), int(m.group(2))
+        now = datetime.fromtimestamp(self.now(), tz=timezone.utc)
+        return now.year, now.month
+
+    def usage(self, req, who: Caller):
+        q = self.query(req, {"month", "page", "per_page"})
+        page, per = self.paging(q)
+        year, month = self.month_param(q)
         start, end = month_bounds(year, month)
         rows = self.usage_rows(start, end)
         names = {}
@@ -430,6 +434,26 @@ class Admin:
         out = {"month": f"{year:04d}-{month:02d}", "from": start, "to": end, "currency": "RON", "totals": totals,
                "venues": items[(page - 1) * per: page * per], **self.page_of(items, page, per)}
         return json_response(out), None, {"month": out["month"], "venues": len(items)}
+
+    # ------------------------------------------------------------------ the accountant's export
+    def export(self, req, who: Caller, kind: str):
+        """GET /export/invoices.csv | /export/orders.csv ?month=YYYY-MM (Romanian calendar month; default: this one).
+        Amounts and venue identity only, never buyer data (kronvenue/accounting.py)."""
+        year, month = self.month_param(self.query(req, {"month"}))
+        tag = f"{year:04d}-{month:02d}"
+        if kind == "invoices":
+            body, name = accounting.invoices_csv(self.conn(), self.engine.order_ref, year, month), f"kronvenue-facturare-{tag}.csv"
+        else:
+            body, name = accounting.lines_csv(self.conn(), self.engine.order_ref, year, month), f"kronvenue-comenzi-{tag}.csv"
+        resp = Response(200, body, "text/csv; charset=utf-8", [("Content-Disposition", f'attachment; filename="{name}"')])
+        resp.set("Cache-Control", "no-store")
+        return resp, None, {"month": tag, "file": kind}
+
+    def export_invoices(self, req, who: Caller):
+        return self.export(req, who, "invoices")
+
+    def export_orders(self, req, who: Caller):
+        return self.export(req, who, "orders")
 
     # ------------------------------------------------------------------ payment issues (second payments on paid orders)
     def payment_issues(self, req, who: Caller):
@@ -640,6 +664,15 @@ class Admin:
     <div class="field"><label for="adm-exp-days">{L(lang, 'admin.exp_days')}</label><select id="adm-exp-days">{exp_opts}</select></div>
     <ul class="list adm-list" id="adm-expiring"></ul>
   </section>
+  <section class="card" aria-labelledby="adm-export-h">
+    <h2 id="adm-export-h">{L(lang, 'admin.export_h')}</h2>
+    <p class="muted">{L(lang, 'admin.export_p')}</p>
+    <div class="field"><label for="adm-export-month">{L(lang, 'admin.export_month')}</label>
+      <input id="adm-export-month" type="month" aria-describedby="adm-export-msg"></div>
+    <div class="actions"><button class="btn" type="button" id="adm-export-invoices">{L(lang, 'admin.export_invoices')}</button>
+      <button class="btn" type="button" id="adm-export-orders">{L(lang, 'admin.export_orders')}</button></div>
+    <p class="msg" id="adm-export-msg" role="status"></p>
+  </section>
   <section class="card" aria-labelledby="adm-audit-h">
     <h2 id="adm-audit-h">{L(lang, 'admin.audit_h')}</h2>
     <p><button class="btn" type="button" id="adm-audit-load">{L(lang, 'admin.audit_load')}</button></p>
@@ -670,6 +703,8 @@ def routes(app):
         ("GET", rf"{P}/plans/expiring", a.route("venues:read", "plans.expiring", a.expiring)),
         ("GET", rf"{P}/usage", a.route("usage:read", "usage.read", a.usage)),
         ("GET", rf"{P}/payment-issues", a.route("usage:read", "payment_issues.read", a.payment_issues)),
+        ("GET", rf"{P}/export/invoices\.csv", a.route("usage:read", "export.invoices", a.export_invoices)),
+        ("GET", rf"{P}/export/orders\.csv", a.route("usage:read", "export.orders", a.export_orders)),
         ("GET", rf"{P}/audit", a.route("audit:read", "audit.read", a.audit_log)),
         ("GET", rf"{P}/webhooks", a.route("webhooks:manage", "webhooks.list", a.hooks)),
         ("POST", rf"{P}/webhooks", a.route("webhooks:manage", "webhook.add", a.hook_add)),

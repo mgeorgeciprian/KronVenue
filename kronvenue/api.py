@@ -285,7 +285,7 @@ class App:
     # Extensions own their own tables (created lazily by the module) and call only documented Engine methods.
     EXTENSIONS = ("ext_seating", "ext_buyer", "ext_pos", "ext_sites", "ext_posters", "ext_apidocs", "ext_wallet", "ext_hall",
                   "ext_bundles", "ext_stations", "ext_directory", "ext_admin", "ext_prices", "ext_members", "ext_stripe",
-                  "ext_legal", "ext_refunds", "ext_consent")  # ext_consent last: it wraps every checkout handler
+                  "ext_legal", "ext_refunds", "ext_export", "ext_consent")  # ext_consent last: it wraps every checkout handler
 
     def _load_extensions(self) -> None:
         import importlib

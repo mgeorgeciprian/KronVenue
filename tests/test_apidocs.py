@@ -73,6 +73,8 @@ OTHER_EXTENSIONS = {
                              "money moves the venue confirms in the page, not part of the integrator contract; the "
                              "docs say so in 'Not available yet'; documented in docs/STRIPE.md; tested in "
                              "tests/test_refunds.py",
+    "kronvenue.ext_export": "the venue's monthly CSV export for its accountant, downloaded from the Dashboard; a file "
+                            "for people, not part of the integrator contract; tested in tests/test_export.py",
 }
 # Modules whose buyer-facing routes are documented (ext_apidocs.EXT_OPS) and whose other /api/ routes are venue tools.
 # Every route of these modules under a BUYER_PREFIXES path must be in the OpenAPI file; the rest is allowed for the reason.

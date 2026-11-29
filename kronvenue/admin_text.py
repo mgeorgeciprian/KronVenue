@@ -115,6 +115,14 @@ RO = {
     "admin.exp_today": "azi este ultima zi",
     "admin.audit_h": "Jurnal de audit",
     "admin.audit_load": "Încarcă jurnalul",
+    "admin.export_h": "Export pentru contabil",
+    "admin.export_p": "Pentru facturile lunii: câte un rând pe local (taxe de procesare și comision online, reținute prin "
+                      "Stripe; comision la ușă și Plan Brand, de încasat prin transfer; stornări pentru rambursări) și "
+                      "lista tuturor vânzărilor și rambursărilor. Ora României; fără date ale cumpărătorilor.",
+    "admin.export_month": "Luna",
+    "admin.export_invoices": "Facturare pe localuri (CSV)",
+    "admin.export_orders": "Vânzări și rambursări (CSV)",
+    "admin.export_done": "Descărcat: {name}.",
     "admin.audit_none": "Nicio intrare.",
     "admin.src_token": "token",
     "admin.src_env": "token din mediu",
@@ -229,6 +237,14 @@ EN = {
     "admin.exp_today": "today is the last day",
     "admin.audit_h": "Audit log",
     "admin.audit_load": "Load the log",
+    "admin.export_h": "Export for the accountant",
+    "admin.export_p": "For the month's invoices: one row per venue (processing fees and online commission, withheld by "
+                      "Stripe; door commission and Brand plan, to collect by bank transfer; credits for refunds) and the "
+                      "list of every sale and refund. Romanian time; no buyer data.",
+    "admin.export_month": "Month",
+    "admin.export_invoices": "Invoicing per venue (CSV)",
+    "admin.export_orders": "Sales and refunds (CSV)",
+    "admin.export_done": "Downloaded: {name}.",
     "admin.audit_none": "No entries.",
     "admin.src_token": "token",
     "admin.src_env": "environment token",
