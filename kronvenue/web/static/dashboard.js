@@ -66,6 +66,7 @@
       if (KV.images) KV.images.mount(li, e); /* images manager (imagemgr.js): poster and gallery of this event */
       if (KV.bundlesDash) KV.bundlesDash.mount(li, e); /* bundlesdash.js: pack list and redeemed vouchers of this event */
       if (KV.pricesDash) KV.pricesDash.mount(li, e); /* pricesdash.js: the event's format (2D, 3D ...) and price card */
+      if (KV.refundsDash) KV.refundsDash.mount(li, e); /* refundsdash.js: online orders, full refunds, cancel the event */
     });
     $('login').hidden = true;
     $('board').hidden = false;

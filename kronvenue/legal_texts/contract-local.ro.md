@@ -1,8 +1,8 @@
 ---
 title: Contract de prestări servicii cu localul
-version: 0.1
+version: 0.2
 status: draft
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 **Părțile:** {{company.name}}, cu sediul în {{company.address}}, nr. Reg. Com. {{company.regcom}}, CUI {{company.cui}} („KronVenue”), și localul care își deschide contul pe platformă, cu datele de identificare introduse la înregistrare („Localul”). Contractul se încheie la acceptarea lui în ghidul de pornire, cu versiunea și data păstrate de platformă.
 
@@ -18,6 +18,8 @@ KronVenue acordă Localului acces la platforma KronVenue: vânzarea online de bi
 4. Comisioanele Stripe pentru plățile cu cardul și taxele Stripe Connect sunt suportate de KronVenue.
 5. Plata către contul bancar al Localului o face Stripe, după programul de plăți din contul Stripe al Localului.
 6. Pentru vânzările făcute la intrare prin casa KronVenue (numerar sau terminalul propriu al Localului), banii nu trec prin Stripe. Comisionul aferent se facturează lunar și se plătește prin transfer bancar în [15] zile de la emiterea facturii.
+7. La rambursarea integrală a unei comenzi online, KronVenue returnează în contul Stripe al Localului taxa de procesare și comisionul reținute pentru acea comandă, astfel încât cumpărătorul primește întreaga sumă plătită. Comisionul Stripe al tranzacției inițiale nu se recuperează și rămâne în sarcina KronVenue.
+8. Rambursarea se plătește din soldul Stripe al Localului. Dacă soldul nu o acoperă, diferența se recuperează din încasările următoare ale Localului, iar KronVenue poate cere Localului plata ei în [5] zile lucrătoare.
 
 ## Art. 3. Tarife
 
@@ -36,7 +38,7 @@ KronVenue emite lunar, prin e-Factura, factura pentru comisioanele și taxele lu
 ## Art. 5. Obligațiile Localului
 
 1. Organizează evenimentul așa cum l-a descris, cu toate autorizațiile necesare, și răspunde față de cumpărători de desfășurarea lui.
-2. Rambursează cumpărătorii la anularea sau amânarea evenimentului, conform [Termenilor pentru cumpărători](/termeni), din contul său Stripe.
+2. Rambursează integral cumpărătorii (biletele și taxa de procesare) la anularea evenimentului, iar la amânare pe cei care cer rambursarea, conform [Termenilor pentru cumpărători](/termeni). Rambursarea se pornește din Panoul platformei și se plătește din contul Stripe al Localului (Art. 2.7 și 2.8).
 3. Verifică la intrare vârsta minimă și documentele care justifică prețurile reduse și respectă interdicția vânzării de alcool către minori.
 4. Îndeplinește obligațiile fiscale proprii pentru vânzarea biletelor și a produselor, inclusiv cele privind casa de marcat pentru încasările la intrare. [De verificat cu contabilul.]
 5. Păstrează confidențiale cheia API și codurile de ușă și anunță imediat orice folosire neautorizată.

@@ -159,7 +159,7 @@ def layout(lang: str, title: str, body: str, *, scripts=(), ext_scripts=(), noin
 
 
 def error_page(lang: str, status: int, message: str | None = None) -> str:
-    h = tr(lang, "error.404_h") if status == 404 else tr(lang, "error.h")
+    h = tr(lang, {404: "error.404_h", 410: "error.410_h"}.get(status, "error.h"))
     if message:
         msg = message
     elif status == 404:
@@ -574,6 +574,9 @@ def ticket_page(lang: str, order: dict, event: dict | None, extras: list | None 
     elif status == "pending":
         inner = (f'<section class="card note" role="status"><h2>{L(lang, "ticket.pending_h")}</h2>'
                  f'<p>{L(lang, "ticket.pending_p")}</p></section>')
+    elif status == "refunded":
+        inner = (f'<section class="card note" role="status"><h2>{L(lang, "ticket.refunded_h")}</h2>'
+                 f'<p>{L(lang, "ticket.refunded_p", total=money(order.get("total_bani") or 0, lang))}</p></section>')
     elif status == "expired":
         inner = (f'<section class="card note"><h2>{L(lang, "ticket.expired_h")}</h2><p>{L(lang, "ticket.expired_p")}</p>'
                  f'<p><a class="btn" href="/e/{esc(order["event_id"])}">{L(lang, "ticket.event_page")}</a></p></section>')
@@ -625,7 +628,8 @@ def dashboard_page(lang: str) -> str:
 </div>
 <p class="error" id="board-err" role="alert"></p>
 """
-    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js", "consentdash.js", "pricesdash.js", "legaldash.js"),
+    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js", "consentdash.js", "pricesdash.js", "legaldash.js",
+                                                         "refundsdash.js"),
                   noindex=True, page="dashboard", styles=("prices.css",))
 
 

@@ -285,7 +285,7 @@ class App:
     # Extensions own their own tables (created lazily by the module) and call only documented Engine methods.
     EXTENSIONS = ("ext_seating", "ext_buyer", "ext_pos", "ext_sites", "ext_posters", "ext_apidocs", "ext_wallet", "ext_hall",
                   "ext_bundles", "ext_stations", "ext_directory", "ext_admin", "ext_prices", "ext_members", "ext_stripe",
-                  "ext_legal", "ext_consent")  # ext_consent last: it wraps every checkout handler
+                  "ext_legal", "ext_refunds", "ext_consent")  # ext_consent last: it wraps every checkout handler
 
     def _load_extensions(self) -> None:
         import importlib
@@ -402,6 +402,8 @@ class App:
             body.update(getattr(err, "extra", None) or {})  # validation errors add `field` (and `suggestion`)
             return json_response(body, err.status, err.headers)
         status = err.status if err.status in (404, 405, 429, 500) else (404 if err.status in (400, 403, 410) else err.status)
+        if err.code == "event_cancelled":     # a cancelled event says so (and that buyers get their money back)
+            status = 410
         resp = html_response(pages.error_page(lang, status, None if status in (404, 405, 500) else err.text(lang)), status,
                              err.headers)
         return resp
@@ -634,6 +636,8 @@ class App:
             if e.code == "forbidden" and "too many" not in e.message:
                 self.rl["invite_fail"].add(req.ip)
             raise self.from_engine(e, hide_forbidden=True) from None
+        if ev["status"] == "cancelled":
+            raise ApiError(410, "event_cancelled", "api.event_cancelled")
         if ev["status"] != "published":
             raise ApiError(404, "not_found", "api.nf_event")
         return ev

@@ -322,6 +322,37 @@ class StripeConnectProvider(PaymentProvider):
         self.store.save_checkout(oid, acct["account_id"], session, fee, now)
         return {"provider": self.name, "redirect_url": session["url"]}
 
+    def refund(self, order: dict) -> dict:
+        """Refund the whole charge on the venue's account, with `refund_application_fee` so KronVenue's fee and
+        commission go back to the venue and the buyer gets everything (venue contract art. 2.7). Stripe keeps its own
+        processing fee, which the platform paid. Idempotent per order (`kv-refund-<order>`): a retry, a double click or
+        a second server answers with the same refund."""
+        oid = str(order.get("order_id") or order.get("id"))
+        row = self.store.checkout_for_order(oid)
+        if row is None:
+            raise PaymentError("not_refundable", "this order was not paid through Stripe")
+        acct = row["account_id"]
+        ref = str(order.get("psp_ref") or "")
+        try:
+            if ref.startswith("cs_"):              # kept when Stripe sent no payment intent with the session
+                session = self.client.request("GET", f"/v1/checkout/sessions/{urllib.parse.quote(ref)}", account=acct)
+                ref = str(session.get("payment_intent") or "")
+            if not ref.startswith("pi_"):
+                raise PaymentError("not_refundable", "no Stripe payment to refund")
+            refund = self.client.request("POST", "/v1/refunds", {
+                "payment_intent": ref, "refund_application_fee": True, "reason": "requested_by_customer",
+                "metadata": {"kronvenue_order_id": oid}}, account=acct, idempotency_key=f"kv-refund-{oid}")
+        except StripeError as e:
+            if e.code == "charge_already_refunded":  # refunded earlier, for example in the Stripe Dashboard
+                return {"refund_ref": "", "status": "succeeded"}
+            raise PaymentError("refund_failed", e.message or e.code) from None
+        rid, status = str(refund.get("id") or ""), refund.get("status")
+        if not rid.startswith("re_") or status in ("failed", "canceled"):
+            raise PaymentError("refund_failed", f"Stripe refund status: {status}")
+        if refund.get("amount") != order.get("total_bani"):
+            log.warning("refund amount differs from the order total for one order")
+        return {"refund_ref": rid, "status": "pending" if status in ("pending", "requires_action") else "succeeded"}
+
     def verify_signature(self, headers: dict, body: bytes) -> bool:
         return verify_signature(self.webhook_secret, str((headers or {}).get("stripe-signature", "")), body, self.clock())
 
@@ -356,6 +387,15 @@ class StripeConnectProvider(PaymentProvider):
                 raise PaymentError("bad_payload", "amount_total is missing")
             out.update(order_id=oid[:200], psp_ref=str(obj.get("payment_intent") or obj.get("id"))[:200], paid=True,
                        amount_bani=amount)
+            return out
+        if kind == "charge.refunded" and isinstance(obj, dict):
+            pi = obj.get("payment_intent")              # the order's psp_ref
+            if isinstance(pi, str) and pi.startswith("pi_"):
+                refunds = obj.get("refunds") if isinstance(obj.get("refunds"), dict) else {}
+                data = refunds.get("data") if isinstance(refunds.get("data"), list) else []
+                rid = data[0].get("id") if data and isinstance(data[0], dict) else ""
+                out["refund"] = {"psp_ref": pi[:200], "full": obj.get("refunded") is True,
+                                 "refund_ref": str(rid or "")[:200]}
         return out
 
 

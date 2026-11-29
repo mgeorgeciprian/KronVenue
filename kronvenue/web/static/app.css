@@ -297,6 +297,14 @@ footer.site .legal-foot a { color: inherit; text-decoration: underline; text-und
 .legal-doc h2 { margin-top: var(--s6); font-size: var(--fs-lg, 1.15rem); }
 .legal-doc li { margin: var(--s1) 0; }
 .legal-doc ol ol, .legal-doc ul ul, .legal-doc ol ul, .legal-doc ul ol { margin-top: var(--s1); }
+/* orders and refunds under a dashboard event row (refundsdash.js) */
+.rf-panel { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px dashed var(--line-strong); }
+.rf-panel h4 { margin: 0 0 var(--s1); font-size: var(--fs-md); }
+.rf-list { list-style: none; margin: var(--s3) 0; padding: 0; }
+.rf-list > li { max-width: none; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); padding-block: var(--s2); border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.rf-list > li > span:first-child { flex: 1 1 16rem; min-width: 0; }
+.rf-ask { flex-basis: 100%; }
+.card.rf-cancel { margin-top: var(--s3); border: 2px solid var(--bad); }
 
 /* ------------------------------------------------------------------ cards, notes, badges, pills */
 .card {

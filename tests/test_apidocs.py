@@ -69,6 +69,10 @@ OTHER_EXTENSIONS = {
                             "a server with Stripe keys, documented in docs/STRIPE.md; tested in tests/test_stripe.py",
     "kronvenue.ext_legal": "the venue's acceptance of its contract, recorded by the onboarding wizard (/start), and the "
                            "legal pages; not part of the ticketing API; tested in tests/test_legal.py",
+    "kronvenue.ext_refunds": "refunds and event cancellation from the venue Dashboard: buyer names (personal data) and "
+                             "money moves the venue confirms in the page, not part of the integrator contract; the "
+                             "docs say so in 'Not available yet'; documented in docs/STRIPE.md; tested in "
+                             "tests/test_refunds.py",
 }
 # Modules whose buyer-facing routes are documented (ext_apidocs.EXT_OPS) and whose other /api/ routes are venue tools.
 # Every route of these modules under a BUYER_PREFIXES path must be in the OpenAPI file; the rest is allowed for the reason.
@@ -861,7 +865,7 @@ class OpenApiDocument(Docs):
         have = {(m, rx.pattern) for m, rx, _h in self.app.routes}
         for method, pattern in [("GET", "/api/orders"), ("GET", "/api/tickets"), ("GET", "/api/events"),
                                 ("GET", f"/api/events/{i}"), ("PUT", f"/api/events/{i}"), ("PATCH", f"/api/events/{i}"),
-                                ("DELETE", f"/api/events/{i}"), ("POST", f"/api/events/{i}/cancel"),
+                                ("DELETE", f"/api/events/{i}"),
                                 ("POST", f"/api/events/{i}/unpublish"), ("POST", f"/api/orders/{i}/refund"),
                                 ("POST", "/api/refunds"), ("POST", "/api/webhooks/outbound"),
                                 ("DELETE", "/api/venues/me"), ("POST", "/api/venues/me/key")]:

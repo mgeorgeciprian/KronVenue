@@ -70,6 +70,13 @@ class _Handler(BaseHTTPRequestHandler):
                                     "url": f"https://checkout.stripe.test/c/pay/cs_test_{s.sessions}",
                                     "amount_total": total, "currency": "ron", "payment_status": "unpaid",
                                     "payment_intent": None, "expires_at": int(form.get("expires_at", 0))})
+        if self.path == "/v1/refunds":
+            if s.refund_error:
+                code, s.refund_error = s.refund_error, None
+                return self._send(400, {"error": {"type": "invalid_request_error", "code": code, "message": "refused"}})
+            s.refunds += 1
+            return self._send(200, {"id": f"re_test_{s.refunds}", "object": "refund", "status": s.refund_status,
+                                    "amount": s.refund_amount, "payment_intent": form.get("payment_intent")})
         self._send(404, {"error": {"code": "resource_missing", "message": "no"}})
 
 
@@ -79,6 +86,7 @@ class FakeStripe(ThreadingHTTPServer):
     def __init__(self):
         super().__init__(("127.0.0.1", 0), _Handler)
         self.calls, self.charges_enabled, self.fail_next, self.sessions = [], False, False, 0
+        self.refunds, self.refund_error, self.refund_amount, self.refund_status = 0, None, None, "succeeded"
         threading.Thread(target=self.serve_forever, daemon=True).start()
 
     @property
@@ -318,6 +326,74 @@ class Webhooks(StripeCase):
 
     def test_other_events_are_acknowledged(self):
         self.assertEqual(self.webhook({"id": "evt_x", "type": "payout.paid", "data": {"object": {}}}).status, 200)
+
+
+class Refunds(StripeCase):
+    """Full refunds on the venue's account, with the platform's fee given back (venue contract art. 2.7)."""
+
+    def paid(self):
+        key, h = self.active_venue()
+        ev = self.event(h, price=3000)
+        oid = self.checkout(ev, qty=2).json()["order_id"]
+        total = pricing.quote_order(3000, 2).total
+        self.assertEqual(self.webhook(self.paid_event(oid, total, pi="pi_test_9")).status, 200)
+        self.stripe.refund_amount = total
+        ref = self.req("GET", f"/api/events/{ev['id']}/orders", headers=h).json()["orders"][0]["ref"]
+        return h, ev, oid, ref, total
+
+    def refund(self, h, ev, ref):
+        return self.req("POST", f"/api/events/{ev['id']}/orders/{ref}/refund", headers=h)
+
+    def test_the_whole_charge_is_refunded_with_the_application_fee_on_the_venue_account(self):
+        h, ev, oid, ref, total = self.paid()
+        r = self.refund(h, ev, ref)
+        self.assertEqual(r.status, 200, r.text)
+        (call_,) = self.stripe.posts("/v1/refunds")
+        f = call_["form"]
+        self.assertEqual((f["payment_intent"], f["refund_application_fee"], f["reason"]),
+                         ("pi_test_9", "true", "requested_by_customer"))
+        self.assertNotIn("amount", f, "no amount: Stripe refunds the whole charge")
+        self.assertEqual(call_["headers"]["stripe-account"], "acct_test1")
+        self.assertEqual(call_["headers"]["idempotency-key"], f"kv-refund-{oid}")
+        self.assertEqual(self.engine.get_order(oid)["status"], "refunded")
+        self.assertTrue(Path(self.outbox, f"refund-{oid}.eml").exists())
+        self.assertEqual(self.refund(h, ev, ref).status, 200)
+        self.assertEqual(len(self.stripe.posts("/v1/refunds")), 1, "a refunded order is not sent to Stripe again")
+
+    def test_a_charge_already_refunded_in_stripe_counts_as_refunded(self):
+        h, ev, oid, ref, total = self.paid()
+        self.stripe.refund_error = "charge_already_refunded"
+        self.assertEqual(self.refund(h, ev, ref).status, 200)
+        self.assertEqual(self.engine.get_order(oid)["status"], "refunded")
+
+    def test_a_stripe_failure_leaves_the_order_paid_and_says_why(self):
+        h, ev, oid, ref, total = self.paid()
+        self.stripe.refund_error = "insufficient_funds"
+        r = self.refund(h, ev, ref)
+        self.assertEqual((r.status, r.json()["error"]), (502, "refund_failed"))
+        self.assertEqual(self.engine.get_order(oid)["status"], "paid")
+        self.assertFalse(Path(self.outbox, f"refund-{oid}.eml").exists())
+        self.stripe.refund_status = "failed"
+        self.assertEqual(self.refund(h, ev, ref).status, 502, "a refund Stripe marks failed is not a refund")
+        self.assertEqual(self.engine.get_order(oid)["status"], "paid")
+
+    def charge_refunded(self, pi, full=True):
+        return {"id": f"evt_{uuid.uuid4().hex[:12]}", "type": "charge.refunded", "account": "acct_test1",
+                "data": {"object": {"id": "ch_test_1", "object": "charge", "payment_intent": pi, "refunded": full,
+                                    "refunds": {"data": [{"id": "re_dash_1"}]}}}}
+
+    def test_a_refund_made_in_the_stripe_dashboard_is_applied(self):
+        h, ev, oid, ref, total = self.paid()
+        self.assertEqual(self.webhook(self.charge_refunded("pi_test_9", full=False)).status, 200)
+        self.assertEqual(self.engine.get_order(oid)["status"], "paid", "a partial refund is left to the venue")
+        self.assertEqual(self.webhook(self.charge_refunded("pi_test_unknown")).status, 200)
+        self.assertEqual(self.webhook(self.charge_refunded("pi_test_9")).status, 200)
+        self.assertEqual(self.engine.get_order(oid)["status"], "refunded")
+        row = self.req("GET", f"/api/events/{ev['id']}/orders", headers=h).json()["orders"][0]
+        self.assertEqual((row["status"], row["refund"]["status"]), ("refunded", "succeeded"))
+        self.assertTrue(Path(self.outbox, f"refund-{oid}.eml").exists())
+        self.assertEqual(self.webhook(self.charge_refunded("pi_test_9")).status, 200, "a repeated event is harmless")
+        self.assertEqual(self.stripe.posts("/v1/refunds"), [])
 
 
 class TestModeSafety(StripeCase):

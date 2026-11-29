@@ -1,8 +1,8 @@
 ---
 title: Termeni și condiții pentru cumpărători
-version: 0.1
+version: 0.2
 status: draft
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 ## Art. 1. Operatorul platformei
 
@@ -12,7 +12,7 @@ Platforma KronVenue ({{site}} și site-urile localurilor găzduite de ea) este o
 
 1. KronVenue pune la dispoziție platforma prin care Organizatorul vinde bilete. Contractul de vânzare a biletului se încheie între Cumpărător și Organizator. [De verificat de avocat: calificarea KronVenue ca intermediar sau mandatar al Organizatorului.]
 2. KronVenue răspunde de funcționarea platformei, de emiterea biletelor electronice și de taxa de procesare pe care o încasează (Art. 4).
-3. Organizatorul răspunde de desfășurarea evenimentului, de accesul în locație și de rambursarea prețului biletelor.
+3. Organizatorul răspunde de desfășurarea evenimentului, de accesul în locație și de rambursarea sumelor plătite (Art. 7).
 
 ## Art. 3. Comanda și plata
 
@@ -26,7 +26,7 @@ Platforma KronVenue ({{site}} și site-urile localurilor găzduite de ea) este o
 
 1. Pentru comenzile online, KronVenue încasează o taxă de procesare de 2% din valoarea biletelor plus 1,20 RON pe comandă, afișată separat înainte de plată. [TVA: de confirmat cu contabilul.]
 2. Vânzările făcute la intrare, prin casa Organizatorului, nu au taxă de procesare.
-3. [Decizie: dacă evenimentul este anulat de Organizator, taxa de procesare se rambursează integral. Recomandat: da.]
+3. Când Organizatorul rambursează o comandă online, inclusiv la anularea evenimentului, rambursarea este integrală: prețul biletelor și taxa de procesare.
 
 ## Art. 5. Biletele
 
@@ -41,8 +41,8 @@ Potrivit art. 16 lit. l) din OUG nr. 34/2014, dreptul de retragere de 14 zile nu
 
 ## Art. 7. Anularea sau modificarea evenimentului
 
-1. Dacă evenimentul este anulat, Organizatorul rambursează prețul biletelor în [14] zile, pe cardul folosit la plată.
-2. Dacă evenimentul este amânat sau mutat, biletele rămân valabile. Cumpărătorul care nu poate participa la noua dată poate cere rambursarea în [14] zile de la anunț.
+1. Dacă evenimentul este anulat, Organizatorul rambursează integral suma plătită (prețul biletelor și taxa de procesare) în cel mult [14] zile, pe cardul folosit la plată. Cumpărătorul primește un e-mail când rambursarea pornește; banii apar pe card în câteva zile lucrătoare, după termenele băncii emitente. Biletele unei comenzi rambursate nu mai sunt valabile.
+2. Dacă evenimentul este amânat sau mutat, biletele rămân valabile. Cumpărătorul care nu poate participa la noua dată poate cere rambursarea integrală în [14] zile de la anunț.
 3. Cererile de rambursare se trimit Organizatorului, la datele de pe pagina evenimentului, sau la {{company.email}}, iar KronVenue le transmite Organizatorului.
 
 ## Art. 8. Comunicări comerciale

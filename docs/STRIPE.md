@@ -40,6 +40,13 @@ capabilities `card_payments` and `transfers`.
    (`Engine.confirm_paid`, idempotent by event id) and queues the ticket e-mail. A payment that arrives after the
    10-minute hold ran out is the engine's late-payment path: the tickets are taken back if still free, else the order
    becomes `refund_due` and shows as a payment issue.
+4. **Refund.** From the venue's Dashboard ("Orders and refunds" under an event, or "Cancel the event"),
+   `ext_refunds` asks Stripe for the whole charge back: `POST /v1/refunds` on the venue's account with
+   `payment_intent`, `refund_application_fee=true` (KronVenue's fee and commission go back to the venue, so the buyer gets
+   ticket price and processing fee) and `Idempotency-Key: kv-refund-<order>`. Only when Stripe accepts it is the order
+   marked refunded (tickets void, places back on sale) and the buyer e-mailed. Stripe keeps its own processing fee, which
+   the platform paid. `charge_already_refunded` counts as done. A whole refund made in the Stripe Dashboard arrives as
+   `charge.refunded` and is applied the same way; a partial one is left alone.
 
 ## Settings (`/etc/kronvenue/env`)
 
@@ -50,15 +57,17 @@ capabilities `card_payments` and `transfers`.
 
 Webhook endpoint (Stripe Dashboard, Developers, Webhooks): URL `https://<domain>/api/webhooks/payments`, events from
 **connected accounts**, events `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
-`account.updated`. Signatures are checked on every call (`Stripe-Signature`, HMAC-SHA256, any `v1`, 5 minutes).
+`account.updated`, `charge.refunded`. Signatures are checked on every call (`Stripe-Signature`, HMAC-SHA256, any `v1`, 5 minutes).
 
 Without `STRIPE_SECRET_KEY` nothing changes: test mode keeps the fake provider, production answers 503 to paid checkouts.
 With Stripe keys the fake `/api/test-payments` route is off, even in test mode.
 
 ## Known gaps
 
-- **Refunds** are not in the app: refund from the Stripe Dashboard (Connect, the venue's account, the payment) with
-  "refund application fee" ticked, then void the tickets in the venue panel.
+- **Refunds** are whole orders only (KronVenue's policy); a refund Stripe later reports as failed (a closed card, for
+  example) is not followed up yet: the money returns to the venue's balance and the venue contacts the buyer.
+- A refund is paid from the venue's Stripe balance; when the balance is short, Stripe debits the venue's next payouts
+  and the platform carries the negative balance meanwhile (venue contract art. 2.8).
 - A venue must finish the Stripe sign-up before it can publish anything, free events included (the same rule as the
   IBAN before).
 - Venues that linked an IBAN in pilot have no Stripe account: they sign up again from the wizard before selling.

@@ -48,6 +48,13 @@ class PaymentProvider(ABC):
     @abstractmethod
     def parse_webhook(self, headers: dict, body: bytes) -> dict: ...
 
+    def refund(self, order: dict) -> dict:
+        """Give the buyer the whole order total back (KronVenue's policy: ticket price AND processing fee; the
+        platform's fee goes back to the venue too). `order` is the engine order dict. Returns
+        {"refund_ref": str, "status": "succeeded" | "pending"}; raises PaymentError when the provider refuses.
+        Must be safe to call again for the same order (one refund at the provider, whatever the retries)."""
+        raise PaymentError("not_supported", "this payment provider cannot refund")
+
 
 class FakeProvider(PaymentProvider):
     """Test-mode provider. Webhooks are signed with HMAC-SHA256 in header `x-fake-signature`.
@@ -72,6 +79,11 @@ class FakeProvider(PaymentProvider):
             "instructions": "Test mode: no real payment. Use the test button to mark this order as paid.",
             "test_complete_path": f"/api/test-payments/{oid}/complete",
         }
+
+    def refund(self, order: dict) -> dict:
+        """Test mode: no money moved, so the refund is immediate. The reference is stable, like a real idempotent one."""
+        oid = str(order.get("order_id") or order.get("id"))
+        return {"refund_ref": f"fake-refund-{oid}", "status": "succeeded"}
 
     def sign(self, body: bytes) -> str:
         return hmac.new(self._secret, body, hashlib.sha256).hexdigest()

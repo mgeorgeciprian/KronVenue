@@ -1268,3 +1268,67 @@ class Engine:
             c.execute("UPDATE seat_claims SET status = 'released' WHERE order_id = ? AND status IN ('held', 'sold')",
                       (order["id"],))
             return {"order_id": order["id"], "status": status, "seats_returned": returned}
+
+    # ------------------------------------------------------------------ online refunds and event cancellation (ext_refunds)
+    def order_ref(self, order_id) -> str:
+        """A stable, opaque reference for an order in the venue's lists. Unlike the order id it opens nothing."""
+        return hmac.new(self._master, f"order-ref/{order_id}".encode(), hashlib.sha256).hexdigest()[:20]
+
+    def online_orders(self, venue_id, event_id) -> list[dict]:
+        """PERSONAL DATA, for the venue that owns the event only (another venue's event is 'not found'): the orders
+        bought online that were paid, are owed a refund or were refunded, oldest first. Door (POS) sales are left out:
+        their money never went through the payment provider. Each row has `order_id` for the SERVER only (it opens the
+        tickets; never send it to a browser) and `ref` (order_ref) for the venue's screens."""
+        c = self._conn()
+        ev = self._event_row(c, event_id)
+        if ev["venue_id"] != str(venue_id):
+            raise EngineError("not_found", "event not found")
+        rows = c.execute("SELECT * FROM orders WHERE event_id = ? AND status IN ('paid', 'refund_due', 'refunded') "
+                         "AND (psp_ref IS NULL OR psp_ref NOT LIKE 'pos-%') ORDER BY created_at, id", (ev["id"],)).fetchall()
+        return [{"order_id": r["id"], "ref": self.order_ref(r["id"]), "name": r["buyer_name"], "email": r["buyer_email"],
+                 "qty": r["qty"], "subtotal_bani": r["subtotal_bani"], "buyer_fee_bani": r["buyer_fee_bani"],
+                 "total_bani": r["total_bani"], "status": r["status"], "psp_ref": r["psp_ref"],
+                 "created_at": r["created_at"], "paid_at": r["paid_at"]} for r in rows]
+
+    def order_for_psp_ref(self, psp_ref) -> dict | None:
+        """{order_id, venue_id, status} of the order a provider payment belongs to, or None."""
+        if not psp_ref:
+            return None
+        r = self._conn().execute("SELECT o.id, o.status, e.venue_id FROM orders o JOIN events e ON e.id = o.event_id "
+                                 "WHERE o.psp_ref = ?", (str(psp_ref),)).fetchone()
+        return {"order_id": r["id"], "venue_id": r["venue_id"], "status": r["status"]} if r else None
+
+    def refund_order(self, venue_id, order_id) -> dict:
+        """Record that the buyer got the whole order back. The caller has the payment provider refund the money FIRST.
+        A paid order ends like `void_order` (tickets void, unused places back on sale, vouchers void, member points
+        taken back). A refund-due order (paid after its places were gone, so it has no tickets) just becomes
+        'refunded'. Repeating the call on a refunded order changes nothing; any other order is 'not_active'."""
+        with self._tx() as c:
+            order = c.execute("SELECT o.*, e.venue_id AS ev_venue FROM orders o JOIN events e ON e.id = o.event_id "
+                              "WHERE o.id = ?", (str(order_id),)).fetchone()
+            if order is None or order["ev_venue"] != str(venue_id):
+                raise EngineError("not_found", "order not found")
+            if order["status"] == "refund_due":
+                c.execute("UPDATE orders SET status = 'refunded' WHERE id = ? AND status = 'refund_due'", (order["id"],))
+                return {"order_id": order["id"], "status": "refunded", "seats_returned": 0}
+            if order["status"] not in ("paid", "refunded"):
+                raise EngineError("not_active", "only a paid order can be refunded")
+        return self.void_order(venue_id, order_id)
+
+    def cancel_event(self, venue_id, event_id) -> dict:
+        """The venue calls a published event off: sales stop at once (status 'cancelled'; the event leaves the public
+        lists and its page says it was cancelled) and unpaid holds are released, so a payment that still arrives for
+        one becomes refund-due. The paid orders are refunded by the caller, one by one (`refund_order`). Repeating
+        the call on a cancelled event changes nothing; a draft was never on sale and cannot be cancelled."""
+        with self._tx() as c:
+            ev = self._event_row(c, event_id)
+            if ev["venue_id"] != str(venue_id):
+                raise EngineError("not_found", "event not found")
+            if ev["status"] == "draft":
+                raise EngineError("not_active", "only a published event can be cancelled")
+            c.execute("UPDATE events SET status = 'cancelled' WHERE id = ? AND status = 'published'", (ev["id"],))
+            pending = [r["id"] for r in c.execute("SELECT id FROM orders WHERE event_id = ? AND status = 'pending'",
+                                                  (ev["id"],))]
+        for oid in pending:
+            self.cancel_order(oid)
+        return self._event_dict(self._event_row(self._conn(), event_id))
