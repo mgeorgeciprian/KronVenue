@@ -57,15 +57,18 @@ capabilities `card_payments` and `transfers`.
 
 Webhook endpoint (Stripe Dashboard, Developers, Webhooks): URL `https://<domain>/api/webhooks/payments`, events from
 **connected accounts**, events `checkout.session.completed`, `checkout.session.async_payment_succeeded`,
-`account.updated`, `charge.refunded`. Signatures are checked on every call (`Stripe-Signature`, HMAC-SHA256, any `v1`, 5 minutes).
+`account.updated`, `charge.refunded`, `charge.refund.updated`, `refund.updated`, `refund.failed`. Signatures are checked on every call (`Stripe-Signature`, HMAC-SHA256, any `v1`, 5 minutes).
 
 Without `STRIPE_SECRET_KEY` nothing changes: test mode keeps the fake provider, production answers 503 to paid checkouts.
 With Stripe keys the fake `/api/test-payments` route is off, even in test mode.
 
 ## Known gaps
 
-- **Refunds** are whole orders only (KronVenue's policy); a refund Stripe later reports as failed (a closed card, for
-  example) is not followed up yet: the money returns to the venue's balance and the venue contacts the buyer.
+- **Refunds** are whole orders only (KronVenue's policy). A refund the buyer's bank refuses later (a closed or lost card:
+  Stripe reports the refund as `failed` and the money returns to the venue's balance) is recorded, the buyer is e-mailed
+  that the organiser will pay them back another way, and the venue sees it on its Dashboard until it marks it settled.
+- Cancelling an event closes the Stripe Checkout pages still open for it (`POST /v1/checkout/sessions/{id}/expire`); a
+  payment that still slips through becomes refund-due and is refunded from the Dashboard.
 - A refund is paid from the venue's Stripe balance; when the balance is short, Stripe debits the venue's next payouts
   and the platform carries the negative balance meanwhile (venue contract art. 2.8).
 - A venue must finish the Stripe sign-up before it can publish anything, free events included (the same rule as the

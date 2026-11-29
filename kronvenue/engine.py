@@ -1422,6 +1422,15 @@ class Engine:
             self.cancel_order(oid)
         return self._event_dict(self._event_row(self._conn(), event_id))
 
+    def pending_order_ids(self, venue_id, event_id) -> list[str]:
+        """The unpaid orders of this venue's event (another venue's event is 'not found'): their payment pages may still
+        be open at the provider."""
+        c = self._conn()
+        ev = self._event_row(c, event_id)
+        if ev["venue_id"] != str(venue_id):
+            raise EngineError("not_found", "event not found")
+        return [r["id"] for r in c.execute("SELECT id FROM orders WHERE event_id = ? AND status = 'pending'", (ev["id"],))]
+
     def admit_order(self, order_id) -> int:
         """A door sale whose buyer walks in now: every valid, unused ticket of the PAID order is marked used, as if
         scanned (the scanner then answers 'already used', so the QR cannot be handed to someone else). Returns how

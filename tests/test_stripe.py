@@ -70,6 +70,8 @@ class _Handler(BaseHTTPRequestHandler):
                                     "url": f"https://checkout.stripe.test/c/pay/cs_test_{s.sessions}",
                                     "amount_total": total, "currency": "ron", "payment_status": "unpaid",
                                     "payment_intent": None, "expires_at": int(form.get("expires_at", 0))})
+        if self.path.startswith("/v1/checkout/sessions/") and self.path.endswith("/expire"):
+            return self._send(200, {"id": self.path.split("/")[4], "object": "checkout.session", "status": "expired"})
         if self.path == "/v1/refunds":
             if s.refund_error:
                 code, s.refund_error = s.refund_error, None
@@ -389,6 +391,30 @@ class Refunds(StripeCase):
         self.assertEqual(call_["headers"]["idempotency-key"], f"kv-refund-dup-{issue['id']}")
         o = self.engine.get_order(oid)
         self.assertEqual((o["status"], o["psp_ref"]), ("paid", "pi_test_9"), "the first payment and the tickets stand")
+
+    def test_a_refund_the_bank_refuses_later_is_recorded(self):
+        h, ev, oid, ref, total = self.paid()
+        self.assertEqual(self.refund(h, ev, ref).status, 200)
+        evt = {"id": f"evt_{uuid.uuid4().hex[:12]}", "type": "charge.refund.updated", "account": "acct_test1",
+               "data": {"object": {"id": "re_test_1", "object": "refund", "status": "failed",
+                                   "failure_reason": "expired_or_canceled_card", "payment_intent": "pi_test_9"}}}
+        self.assertEqual(self.webhook(evt).status, 200)
+        fails = self.req("GET", "/api/venues/me/refund-failures?lang=ro", headers=h).json()["failures"]
+        self.assertEqual(len(fails), 1)
+        self.assertIn("expirat", fails[0]["reason"])
+        self.assertTrue(Path(self.outbox, f"refund-failed-{oid}.eml").exists())
+
+    def test_cancelling_closes_the_open_stripe_payment_pages(self):
+        h, ev, oid, ref, total = self.paid()
+        waiting = self.checkout(ev, qty=1).json()["order_id"]      # an unpaid order with its own Stripe page
+        r = self.req("POST", f"/api/events/{ev['id']}/cancel", headers=h, body={"confirm": True})
+        self.assertEqual(r.status, 200, r.text)
+        (expire,) = [c for c in self.stripe.calls if c["method"] == "POST" and c["path"].endswith("/expire")]
+        sess = self.engine._conn().execute("SELECT session_id FROM stripe_checkouts WHERE order_id = ?", (waiting,)).fetchone()[0]
+        self.assertEqual(expire["path"], f"/v1/checkout/sessions/{sess}/expire")
+        self.assertEqual(expire["headers"]["stripe-account"], "acct_test1")
+        self.assertEqual(self.engine.get_order(waiting)["status"], "expired")
+        self.assertEqual(self.engine.get_order(oid)["status"], "refunded")
 
     def charge_refunded(self, pi, full=True):
         return {"id": f"evt_{uuid.uuid4().hex[:12]}", "type": "charge.refunded", "account": "acct_test1",

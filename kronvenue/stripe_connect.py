@@ -330,6 +330,21 @@ class StripeConnectProvider(PaymentProvider):
         oid = str(order.get("order_id") or order.get("id"))
         return self._refund(oid, str(order.get("psp_ref") or ""), f"kv-refund-{oid}", order.get("total_bani"))
 
+    def expire_checkout(self, order: dict) -> bool:
+        """Close the Stripe Checkout page of an unpaid order (an event was cancelled), so it takes no more money.
+        Returns whether Stripe closed it; a page that is already complete or expired is simply left as it is."""
+        oid = str(order.get("order_id") or order.get("id"))
+        row = self.store.checkout_for_order(oid)
+        if row is None:
+            return False
+        try:
+            self.client.request("POST", f"/v1/checkout/sessions/{urllib.parse.quote(row['session_id'])}/expire", {},
+                                account=row["account_id"], idempotency_key=f"kv-expire-{oid}")
+        except StripeError as e:
+            log.info("checkout not expired (%s)", e.code or e.status)
+            return False
+        return True
+
     def refund_payment(self, order: dict, psp_ref: str, key: str) -> dict:
         """Give back ONE payment of an order: a second payment on an order that was already paid (a payment issue).
         Whole, with its application fee; idempotent per `key` (the issue id). The order itself is not touched."""
@@ -395,6 +410,12 @@ class StripeConnectProvider(PaymentProvider):
                 raise PaymentError("bad_payload", "amount_total is missing")
             out.update(order_id=oid[:200], psp_ref=str(obj.get("payment_intent") or obj.get("id"))[:200], paid=True,
                        amount_bani=amount)
+            return out
+        if kind in ("charge.refund.updated", "refund.updated", "refund.failed") and isinstance(obj, dict):
+            rid = str(obj.get("id") or "")
+            if rid.startswith("re_") and obj.get("status") == "failed":   # the bank sent the money back to the venue
+                out["refund_failed"] = {"refund_ref": rid[:200],
+                                        "reason": str(obj.get("failure_reason") or "unknown")[:100]}
             return out
         if kind == "charge.refunded" and isinstance(obj, dict):
             pi = obj.get("payment_intent")              # the order's psp_ref

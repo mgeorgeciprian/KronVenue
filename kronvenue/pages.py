@@ -622,6 +622,11 @@ def dashboard_page(lang: str) -> str:
     <p>{L(lang, 'dash.pay_issues_p')}</p>
     <ul class="plain" id="pay-issues-list"></ul>
   </section>
+  <section class="card pay-issues" id="refund-fails" aria-labelledby="rf-fails-h" hidden>
+    <h2 id="rf-fails-h">{L(lang, 'refund.fail_h')}</h2>
+    <p>{L(lang, 'refund.fail_p')}</p>
+    <ul class="plain" id="rf-fails-list"></ul>
+  </section>
   <h2>{L(lang, 'dash.events')}</h2>
   <p id="none" class="muted" hidden>{L(lang, 'dash.none')} <a href="/start">{L(lang, 'dash.new')}</a></p>
   <ul class="list" id="events"></ul>

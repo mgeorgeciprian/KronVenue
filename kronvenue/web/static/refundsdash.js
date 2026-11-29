@@ -6,7 +6,7 @@
   'use strict';
   var KV = window.KV;
   if (!KV) return;
-  var t = KV.t, h = KV.h;
+  var t = KV.t, h = KV.h, $ = KV.$;
 
   function call(e, path, opts) {
     return KV.api('/api/events/' + encodeURIComponent(e.id) + path, opts);
@@ -160,6 +160,51 @@
       li.appendChild(btn);
       li.appendChild(panel);
     }
+  }
+
+  /* refunds the bank refused later (the money went back to the venue's balance): shown until the venue marks them settled */
+  function failureRow(f) {
+    var li = h('li', {}, [h('span', {}, t('refund.fail_line', { event: f.event_title, buyer: f.buyer || '-',
+      email: f.email_hint, amount: KV.money(f.amount_bani), reason: f.reason }))]);
+    var btn = h('button', { 'class': 'btn small', type: 'button' }, t('refund.fail_resolve'));
+    var yes = h('button', { 'class': 'btn small primary', type: 'button' }, t('refund.fail_yes'));
+    var no = h('button', { 'class': 'btn small', type: 'button' }, t('refund.no'));
+    var msg = h('p', { 'class': 'msg', role: 'status' });
+    var ask = h('div', { hidden: '' }, [h('p', {}, t('refund.fail_ask')), h('p', { 'class': 'actions' }, [yes, no])]);
+    btn.addEventListener('click', function () { ask.hidden = false; btn.hidden = true; yes.focus(); });
+    no.addEventListener('click', function () { ask.hidden = true; btn.hidden = false; btn.focus(); });
+    yes.addEventListener('click', function () {
+      KV.busy(yes, true);
+      KV.api('/api/venues/me/refund-failures/' + encodeURIComponent(f.ref) + '/resolve', { method: 'POST', auth: true, body: {} })
+        .then(function (r) {
+          KV.busy(yes, false);
+          if (!r.ok) { say(msg, KV.errMsg(r), 'bad'); return; }
+          KV.toast(t('refund.fail_done'), 'ok');
+          loadFailures();
+        });
+    });
+    li.appendChild(h('p', { 'class': 'actions' }, [btn]));
+    li.appendChild(ask);
+    li.appendChild(msg);
+    return li;
+  }
+
+  function loadFailures() {
+    var box = $('refund-fails'), list = $('rf-fails-list');
+    if (!box || !list || !KV.store.get(KV.KEY)) return;
+    KV.api('/api/venues/me/refund-failures', { auth: true }).then(function (r) {
+      list.textContent = '';
+      var items = r.ok && r.data ? r.data.failures : [];
+      box.hidden = !items.length;
+      items.forEach(function (f) { list.appendChild(failureRow(f)); });
+    });
+  }
+
+  var board = $('board');
+  if (board) {
+    new MutationObserver(function () { if (!board.hidden) loadFailures(); })
+      .observe(board, { attributes: true, attributeFilter: ['hidden'] });
+    if (!board.hidden) loadFailures();
   }
 
   KV.refundsDash = { mount: mount };

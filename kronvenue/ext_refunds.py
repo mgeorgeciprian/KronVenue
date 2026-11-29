@@ -18,6 +18,16 @@ email (outbox refund-<order>.eml). A free order has nothing to give back: on a c
 the buyer is told. Every attempt is kept in order_refunds (a failed one with the provider's reason, so the venue sees it
 and can try again). A refund made in the Stripe Dashboard arrives as charge.refunded and is applied the same way.
 
+A refund the BANK refuses later (a closed or lost card: Stripe sends the refund back as failed and the money returns to
+the venue's balance) is recorded in refund_failures, the buyer is told the organiser will pay them back another way, and
+the venue sees it on its Dashboard until it marks it settled:
+
+    GET  /api/venues/me/refund-failures                venue key: the open ones (no order id, a shortened address)
+    POST /api/venues/me/refund-failures/{ref}/resolve  venue key, {"note"?}: the venue paid the buyer back another way
+
+Cancelling an event first closes the Stripe payment pages still open for it (PaymentProvider.expire_checkout), so nobody
+pays for a cancelled event; a payment that still slips through becomes refund-due, as before.
+
 Buyer data: the list shows the buyer's name and a shortened address (enough to find the person who asks for a refund),
 never the order id (it opens the tickets); the calls are rate limited per venue. Door (POS) sales are refunded in the
 till, not here: their money never went through the provider.
@@ -61,6 +71,16 @@ CREATE TABLE IF NOT EXISTS order_refunds (
   updated_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS order_refunds_event ON order_refunds (event_id);
+CREATE TABLE IF NOT EXISTS refund_failures (
+  order_id    TEXT PRIMARY KEY REFERENCES orders(id),
+  venue_id    TEXT NOT NULL,
+  refund_ref  TEXT NOT NULL,
+  reason      TEXT NOT NULL,
+  failed_at   TEXT NOT NULL,
+  resolved_at TEXT,
+  note        TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS refund_failures_open ON refund_failures (venue_id) WHERE resolved_at IS NULL;
 """
 
 RO = {
@@ -108,6 +128,23 @@ RO = {
                           "încearcă din nou.",
     "refund.cancel_retry": "Rambursează comenzile rămase",
     "refund.to_refund": "De rambursat: {n} comenzi.",
+    "refund.fail_h": "Rambursări care nu au ajuns la cumpărători",
+    "refund.fail_p": "Banca cumpărătorului a refuzat rambursarea, iar banii s-au întors în contul tău Stripe. Cumpărătorul "
+                     "a primit un e-mail că îl vei contacta: returnează-i banii altfel (de exemplu prin transfer), apoi "
+                     "marchează rezolvat.",
+    "refund.fail_line": "{event}: {buyer} ({email}) · {amount} · {reason}",
+    "refund.fail_resolve": "Marchează rezolvat",
+    "refund.fail_ask": "Ai returnat banii acestui cumpărător altfel? Rândul dispare din Panou.",
+    "refund.fail_yes": "Da, am returnat banii",
+    "refund.fail_done": "Rambursarea a fost marcată rezolvată.",
+    "refund.e_fail_nf": "Rambursarea eșuată nu există.",
+    "refund.e_note": "Nota are cel mult {n} de caractere.",
+    "refund.fr_expired_or_canceled_card": "cardul a expirat sau a fost închis",
+    "refund.fr_lost_or_stolen_card": "cardul a fost declarat pierdut sau furat",
+    "refund.fr_unknown": "banca nu a spus motivul",
+    "refund.mail_failed_subject": "Rambursarea nu a ajuns pe card: {title}",
+    "refund.mail_failed": "Rambursarea de {amount} pentru comanda ta la „{title}” nu a ajuns pe cardul tău: {reason}. "
+                          "Organizatorul a fost anunțat și te va contacta ca să-ți returneze banii altfel.",
 }
 EN = {
     "refund.e_confirm": "Confirm the cancellation: send {\"confirm\": true}.",
@@ -152,6 +189,23 @@ EN = {
                           "again.",
     "refund.cancel_retry": "Refund the remaining orders",
     "refund.to_refund": "To refund: {n} orders.",
+    "refund.fail_h": "Refunds that did not reach the buyers",
+    "refund.fail_p": "The buyer's bank refused the refund and the money went back to your Stripe account. The buyer was told "
+                     "by e-mail that you will contact them: pay them back another way (a bank transfer, for example), then "
+                     "mark it settled.",
+    "refund.fail_line": "{event}: {buyer} ({email}) · {amount} · {reason}",
+    "refund.fail_resolve": "Mark as settled",
+    "refund.fail_ask": "Did you pay this buyer back another way? The row leaves the Dashboard.",
+    "refund.fail_yes": "Yes, I paid them back",
+    "refund.fail_done": "The refund was marked as settled.",
+    "refund.e_fail_nf": "There is no such failed refund.",
+    "refund.e_note": "The note is at most {n} characters.",
+    "refund.fr_expired_or_canceled_card": "the card expired or was closed",
+    "refund.fr_lost_or_stolen_card": "the card was reported lost or stolen",
+    "refund.fr_unknown": "the bank gave no reason",
+    "refund.mail_failed_subject": "Your refund did not reach your card: {title}",
+    "refund.mail_failed": "The refund of {amount} for your order for \"{title}\" did not reach your card: {reason}. The "
+                          "organiser has been told and will contact you to pay you back another way.",
 }
 i18n.register("refund.", RO, EN)
 
@@ -326,6 +380,7 @@ class Refunds:
         body = req.json()
         if body.get("confirm") is not True:
             raise ApiError(400, "bad_input", "refund.e_confirm")
+        self.close_checkouts(vid, event_id)
         self.engine.cancel_event(vid, event_id)
         orders, recs = self._rows(vid, event_id)
         todo = [o for o in orders if o["status"] in ("paid", "refund_due")]
@@ -344,8 +399,103 @@ class Refunds:
                                              "remaining": remaining}))
 
     # ---------------------------------------------------------------- provider webhook
+    def close_checkouts(self, vid: str, event_id: str) -> None:
+        """Best effort: the provider's payment pages of the event's unpaid orders stop taking money."""
+        expire = getattr(self.app.provider, "expire_checkout", None)
+        if not callable(expire):
+            return
+        for oid in self.engine.pending_order_ids(vid, event_id):   # 'not found' for another venue's event
+            try:
+                expire({"order_id": oid, "id": oid})
+            except Exception as e:  # noqa: BLE001 - a page that cannot be closed now ends on its own; a late payment is refund-due
+                log.warning("checkout not expired: %s", type(e).__name__)
+
+    def reason_text(self, lang: str, code: str) -> str:
+        key = f"refund.fr_{code}"
+        return i18n.tr(lang, key) if key in i18n.RO else i18n.tr(lang, "refund.fr_unknown")
+
+    def failures(self, req):
+        vid = self.app.venue_id(req)
+        self._limit("refund_list", vid)
+        rows = self.conn().execute(
+            "SELECT f.*, o.buyer_name, o.buyer_email, o.total_bani, e.title FROM refund_failures f "
+            "JOIN orders o ON o.id = f.order_id JOIN events e ON e.id = o.event_id "
+            "WHERE f.venue_id = ? AND f.resolved_at IS NULL ORDER BY f.failed_at", (vid,)).fetchall()
+        return self._no_store(json_response({"failures": [
+            {"ref": self.engine.order_ref(r["order_id"]), "event_title": r["title"], "buyer": r["buyer_name"] or "",
+             "email_hint": email_hint(r["buyer_email"]), "amount_bani": r["total_bani"],
+             "reason": self.reason_text(req.lang, r["reason"]), "failed_at": r["failed_at"]} for r in rows]}))
+
+    def resolve_failure(self, req, ref):
+        vid = self.app.venue_id(req)
+        self._limit("refund_act", vid)
+        b = req.json() if req.body() else {}
+        note = b.get("note", "") if isinstance(b, dict) else ""
+        if not isinstance(note, str) or len(note) > 200:
+            raise ApiError(400, "bad_input", "refund.e_note", n=200)
+        rows = self.conn().execute("SELECT order_id FROM refund_failures WHERE venue_id = ? AND resolved_at IS NULL",
+                                   (vid,)).fetchall()
+        hit = next((r["order_id"] for r in rows if self.engine.order_ref(r["order_id"]) == ref), None)
+        if hit is None:
+            raise ApiError(404, "not_found", "refund.e_fail_nf")
+        self.conn().execute("UPDATE refund_failures SET resolved_at = ?, note = ? WHERE order_id = ? AND resolved_at IS NULL",
+                            (_iso(self.engine.clock()), note.strip(), hit))
+        return self._no_store(json_response({"ref": ref, "resolved": True}))
+
+    def on_refund_failed(self, f: dict) -> None:
+        """The bank refused a refund that Stripe had accepted. Never raises."""
+        ref = str(f.get("refund_ref") or "")
+        try:
+            row = self.conn().execute("SELECT * FROM order_refunds WHERE refund_ref = ?", (ref,)).fetchone()
+            if row is None or not ref:
+                return
+            reason = str(f.get("reason") or "unknown")
+            self.conn().execute("UPDATE order_refunds SET status = 'failed', message = ?, updated_at = ? WHERE order_id = ?",
+                                (f"bank: {reason}"[:300], _iso(self.engine.clock()), row["order_id"]))
+            new = self.conn().execute(
+                "INSERT INTO refund_failures (order_id, venue_id, refund_ref, reason, failed_at) VALUES (?, ?, ?, ?, ?) "
+                "ON CONFLICT (order_id) DO NOTHING", (row["order_id"], row["venue_id"], ref, reason[:100],
+                                                     _iso(self.engine.clock()))).rowcount
+            if new:
+                self.send_failed_email(row["order_id"], reason)
+        except sqlite3.Error as e:
+            log.error("failed refund not recorded: %s", type(e).__name__)
+
+    def send_failed_email(self, order_id: str, reason: str) -> None:
+        app = self.app
+        name = f"refund-failed-{order_id}.eml"
+        try:
+            order = self.engine.get_order(order_id)
+            if order["buyer_email"].endswith("@pos.kronvenue.invalid") or mailer.already_handled(app.outbox, name):
+                return
+            lang = app._order_lang.get(order_id) or i18n.DEFAULT
+            event = app.event_for_order(order["event_id"]) or {}
+            tr = i18n.tr
+            body = [tr(lang, "refund.mail_failed", amount=pages.money(order["total_bani"], lang), title=event.get("title", ""),
+                       reason=self.reason_text(lang, reason)), "",
+                    tr(lang, "refund.mail_order", url=f"{app.base_url}/t/{order_id}"), "", tr(lang, "refund.mail_sign")]
+            msg = EmailMessage()
+            msg["From"] = "KronVenue <no-reply@kronvenue.invalid>"
+            msg["To"] = order["buyer_email"]
+            msg["Subject"] = tr(lang, "refund.mail_failed_subject", title=event.get("title", ""))
+            msg["Date"] = formatdate(localtime=False)
+            msg["Message-ID"] = f"<{uuid.uuid4()}@kronvenue.invalid>"
+            msg["X-KronVenue-Outbox"] = "saved-not-sent"
+            msg.set_content("\n".join(body))
+            app.outbox.mkdir(parents=True, exist_ok=True)
+            path = app.outbox / name
+            tmp = path.with_suffix(f".{uuid.uuid4().hex}.tmp")
+            tmp.write_bytes(bytes(msg))
+            os.replace(tmp, path)
+        except (OSError, EngineError, ValueError, KeyError) as e:
+            log.error("failed-refund e-mail not written: %s", type(e).__name__)
+
     def on_webhook(self, evt: dict) -> None:
-        """A whole refund made outside KronVenue (the Stripe Dashboard): apply it like ours. Never raises."""
+        """A whole refund made outside KronVenue (the Stripe Dashboard): apply it like ours. A refund the bank refused:
+        record it. Never raises."""
+        if evt.get("refund_failed"):
+            self.on_refund_failed(evt["refund_failed"])
+            return
         r = evt.get("refund")
         if not r or not r.get("full"):
             return
@@ -372,4 +522,6 @@ def routes(app):
         ("GET", rf"/api/events/{i}/orders", r.list),
         ("POST", rf"/api/events/{i}/orders/([0-9a-f]{{20}})/refund", r.refund),
         ("POST", rf"/api/events/{i}/cancel", r.cancel),
+        ("GET", r"/api/venues/me/refund-failures", r.failures),
+        ("POST", r"/api/venues/me/refund-failures/([0-9a-f]{20})/resolve", r.resolve_failure),
     ]

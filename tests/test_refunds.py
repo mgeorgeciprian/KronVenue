@@ -217,10 +217,51 @@ class CancelEvent(RefundCase):
         self.assertEqual(self.engine.get_order(late)["status"], "refunded")
 
 
+class LateFailure(RefundCase):
+    """The bank refuses a refund that the provider had accepted."""
+
+    def refunded(self):
+        ev = self.event(self.key, price=2000)
+        oid = self.paid_order(ev, qty=1, email="lost@example.ro")
+        ref = self.orders(ev)["orders"][0]["ref"]
+        self.assertEqual(self.req("POST", f"/api/events/{ev['id']}/orders/{ref}/refund", headers=self.h).status, 200)
+        return ev, oid, ref
+
+    def test_a_refused_refund_is_shown_until_settled_and_the_buyer_is_told(self):
+        ev, oid, ref = self.refunded()
+        fail = {"refund_failed": {"refund_ref": f"fake-refund-{oid}", "reason": "lost_or_stolen_card"}}
+        self.app.refunds.on_webhook(fail)
+        self.app.refunds.on_webhook(fail)                       # a repeated event changes nothing
+        row = self.orders(ev)["orders"][0]
+        self.assertEqual((row["status"], row["refund"]["status"]), ("refunded", "failed"))
+        mails = list(Path(self.outbox).glob("refund-failed-*.eml"))
+        self.assertEqual(len(mails), 1)
+        self.assertIn("pierdut sau furat", message_from_bytes(mails[0].read_bytes(), policy=email_policy).get_content())
+        lst = self.req("GET", "/api/venues/me/refund-failures?lang=ro", headers=self.h).json()["failures"]
+        self.assertEqual([(f["ref"], f["email_hint"], f["amount_bani"]) for f in lst], [(ref, "lo***@example.ro", 2000 + 160)])
+        self.assertIn("pierdut sau furat", lst[0]["reason"])
+        self.assertNotIn(oid, json.dumps(lst))
+        other = self.venue()
+        self.assertEqual(self.req("GET", "/api/venues/me/refund-failures", headers={"X-Venue-Key": other}).json(),
+                         {"failures": []})
+        self.assertEqual(self.req("POST", f"/api/venues/me/refund-failures/{ref}/resolve",
+                                  headers={"X-Venue-Key": other}, body={}).status, 404)
+        r = self.req("POST", f"/api/venues/me/refund-failures/{ref}/resolve", headers=self.h, body={"note": "transfer bancar"})
+        self.assertEqual(r.status, 200, r.text)
+        self.assertEqual(self.req("GET", "/api/venues/me/refund-failures", headers=self.h).json(), {"failures": []})
+        self.assertEqual(self.req("POST", f"/api/venues/me/refund-failures/{ref}/resolve", headers=self.h, body={}).status, 404)
+
+    def test_an_unknown_refund_reference_is_ignored(self):
+        self.refunded()
+        self.app.refunds.on_webhook({"refund_failed": {"refund_ref": "re_unknown", "reason": "unknown"}})
+        self.assertEqual(self.req("GET", "/api/venues/me/refund-failures", headers=self.h).json(), {"failures": []})
+
+
 class Dashboard(RefundCase):
     def test_the_dashboard_loads_the_refunds_panel(self):
         page = self.req("GET", "/dashboard?lang=ro").text
         self.assertIn("/static/refundsdash.js", page)
+        self.assertIn('id="refund-fails"', page)
         js = self.req("GET", "/static/refundsdash.js")
         self.assertEqual(js.status, 200)
         for needle in ("/cancel", "/refund", "KV.refundsDash", "confirm: true"):
