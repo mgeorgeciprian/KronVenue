@@ -14,6 +14,7 @@ programate, backup-ul zilnic și firewall-ul.
 | `kronvenue-backup.timer` | backup zilnic la 03:30, păstrat 14 zile în `/var/backups/kronvenue` (doar root îl poate citi), plus copie pe Storage Box când e configurată |
 | `kronvenue-mail.service` | trimite prin SMTP emailurile din `outbox/` (bilete, confirmări, coduri), după ce configurezi furnizorul (pasul 8) |
 | `kronvenue-webhooks.timer`, `kronvenue-notify.timer` | webhook-urile către CRM (în fiecare minut) și anunțurile zilnice |
+| `kronvenue-retention.timer` | în fiecare noapte la 04:15: datele personale cărora le-a trecut termenul (doar un raport până pornești ștergerea, vezi „Datele personale”) |
 | ufw | doar porturile 22, 80 și 443 sunt deschise |
 | actualizări automate | pachetele de securitate Ubuntu se instalează singure |
 
@@ -316,8 +317,50 @@ După aprobarea avocatului:
 2. Opțional, adaugi traducerea ca `.en.md`. Până atunci, pagina în engleză arată textul românesc, cu o notă.
 3. Trimiți schimbarea pe GitHub și rulezi actualizarea (pasul 13).
 
-O versiune nouă a contractului se cere doar localurilor noi. Localurile existente nu sunt încă rugate să accepte
-din nou: până se construiește asta, anunță-le pe email.
+O versiune nouă a contractului se cere și localurilor existente: Panoul le arată contractul nou, iar până îl acceptă
+nu pot publica evenimente noi.
+
+## Datele personale: termene și cereri
+
+Politica de confidențialitate (art. 4) spune cât păstrăm datele. Emailurile salvate se șterg după 30 de zile, iar
+backup-urile după 14. Restul îl face `kronvenue-retention.timer`, în fiecare noapte (`kronvenue/privacy.py`):
+
+| Ce | Termen implicit | Setare în `/etc/kronvenue/env` |
+| --- | --- | --- |
+| numele, emailul și telefonul din comenzi (comanda și sumele rămân, fără ele) | 12 luni de la eveniment | `KRONVENUE_KEEP_BUYER_MONTHS` |
+| aceleași date la o comandă neplătită | 30 de zile | `KRONVENUE_KEEP_UNPAID_DAYS` |
+| scanările biletelor | 12 luni de la eveniment | `KRONVENUE_KEEP_SCANS_MONTHS` |
+| acordul de marketing retras (dovada lui) | 3 ani de la retragere | `KRONVENUE_KEEP_CONSENT_YEARS` |
+| acordul pe email neconfirmat | 30 de zile | `KRONVENUE_KEEP_UNCONFIRMED_DAYS` |
+| codurile de membru | 30 de zile | `KRONVENUE_KEEP_MEMBER_CODES_DAYS` |
+
+O comandă cu bani încă deschiși (rambursare datorată, rambursare refuzată de bancă și nerezolvată, plată dublă
+nerezolvată) nu se atinge. Până pui `KRONVENUE_RETENTION=on`, rularea doar raportează ce ar șterge; vezi raportul cu:
+
+```bash
+journalctl -u 'kronvenue-task@retention' -n 20
+```
+
+Pornești ștergerea după ce avocatul și contabilul confirmă termenele: schimbi valorile, pui `KRONVENUE_RETENTION=on`.
+
+**Cererea unei persoane** (acces, copie sau ștergere) vine pe emailul firmei. Răspunzi la emailul ei, ca să știi că
+adresa e a ei, apoi, pe server:
+
+```bash
+sudo bash /srv/kronvenue/deploy/kv scripts/privacy.py find persoana@example.com --ref "cererea 12" --out /var/lib/kronvenue/cerere-12.json
+sudo bash /srv/kronvenue/deploy/kv scripts/privacy.py erase persoana@example.com --ref "cererea 12" --dry-run
+sudo bash /srv/kronvenue/deploy/kv scripts/privacy.py erase persoana@example.com --ref "cererea 12"
+```
+
+- `find`: toate datele persoanei, în JSON, pentru o cerere de acces sau de portabilitate. Fișierul îl poate citi doar
+  utilizatorul aplicației. Îl trimiți persoanei, apoi îl ștergi de pe server (`sudo rm /var/lib/kronvenue/cerere-12.json`).
+- `erase`: șterge datele de contact din comenzile evenimentelor trecute, acordurile de marketing, emailurile din
+  `outbox/` și cardurile de membru. Comenzile pentru evenimente viitoare rămân (cu `--include-upcoming` se șterg și
+  ele: biletele rămân valabile prin link, dar persoana nu mai primește emailuri). Comenzile cu bani deschiși rămân.
+- La final, scriptul îți spune ce localuri să anunți: ele sunt operatorii pentru lista de participanți, marketing și
+  membri. Stripe păstrează separat datele plății, ca operator independent.
+- În baza de date rămâne doar urma cererii (`privacy_requests`): data, tipul, referința ta și numerele. Adresa nu.
+- Backup-urile vechi mai au datele cel mult 14 zile: așa scrie și în politică.
 
 ## Restaurarea dintr-un backup
 

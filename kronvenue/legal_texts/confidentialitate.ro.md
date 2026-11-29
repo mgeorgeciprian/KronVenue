@@ -1,8 +1,8 @@
 ---
 title: Politica de confidențialitate
-version: 0.1
+version: 0.2
 status: draft
-updated: 2026-11-28
+updated: 2026-11-29
 ---
 ## Art. 1. Operatorul
 
@@ -33,11 +33,15 @@ Datele cardului nu ajung la KronVenue: plata se face pe pagina Stripe, care le p
 
 ## Art. 4. Cât timp păstrăm datele
 
-- comenzile și biletele: [perioada stabilită cu contabilul, conform Legii nr. 82/1991 a contabilității];
+- numele, e-mailul și telefonul din comenzi: [12 luni] după eveniment; la o comandă neplătită, 30 de zile. Apoi se șterg din comandă;
+- comenzile și biletele, fără datele de contact: [perioada stabilită cu contabilul, conform Legii nr. 82/1991 a contabilității];
+- scanările: [12 luni] după eveniment;
+- acordurile de marketing: până la retragere, apoi dovada acordului [3 ani]; un acord pe e-mail neconfirmat se șterge după 30 de zile;
+- datele de membru: cât timp localul îți păstrează cardul; codurile de verificare, 30 de zile;
 - copiile e-mailurilor trimise: 30 de zile;
-- copiile de siguranță ale bazei de date: 14 zile;
-- acordurile de marketing: până la retragere, apoi dovada acordului [3 ani];
-- scanările: [până la 12 luni după eveniment].
+- copiile de siguranță ale bazei de date: 14 zile.
+
+Ștergerea se face automat, în fiecare noapte. O comandă pentru care mai sunt bani de dat înapoi se păstrează până se rezolvă.
 
 ## Art. 5. Cookie-uri și stocare în browser
 
@@ -45,7 +49,7 @@ Site-ul nu folosește cookie-uri de analiză sau de publicitate și nu încarcă
 
 ## Art. 6. Drepturile tale
 
-Ai dreptul de acces, de rectificare, de ștergere, de restricționare, la portabilitate și de opoziție, precum și dreptul de a-ți retrage oricând consimțământul, fără a afecta prelucrarea de până atunci. Cererile se trimit la {{company.email}}; răspundem în cel mult o lună. Te poți adresa Autorității Naționale de Supraveghere a Prelucrării Datelor cu Caracter Personal ([www.dataprotection.ro](https://www.dataprotection.ro)).
+Ai dreptul de acces, de rectificare, de ștergere, de restricționare, la portabilitate și de opoziție, precum și dreptul de a-ți retrage oricând consimțământul, fără a afecta prelucrarea de până atunci. Cererile se trimit la {{company.email}}; răspundem în cel mult o lună. La o cerere de ștergere, ștergem datele tale de contact din comenzile evenimentelor trecute, acordurile de marketing și cardurile de membru. Comenzile pentru evenimente viitoare le păstrăm până după eveniment, ca să poți intra, dacă nu ne ceri altfel. Localurile la care ai cumpărat sunt anunțate, fiindcă ele sunt operatorii listelor lor. Te poți adresa Autorității Naționale de Supraveghere a Prelucrării Datelor cu Caracter Personal ([www.dataprotection.ro](https://www.dataprotection.ro)).
 
 ## Art. 7. Securitatea
 

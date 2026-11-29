@@ -35,7 +35,7 @@ systemctl restart kronvenue.service
 systemctl enable kronvenue-mail.service >/dev/null
 systemctl restart kronvenue-mail.service || echo "warning: the mail sender did not start: journalctl -u kronvenue-mail -n 20"
 # The default timers (repeating this is harmless); the optional ones stay as you set them.
-systemctl enable --now kronvenue-backup.timer kronvenue-webhooks.timer kronvenue-notify.timer
+systemctl enable --now kronvenue-backup.timer kronvenue-webhooks.timer kronvenue-notify.timer kronvenue-retention.timer
 
 for _ in $(seq 1 20); do
   if curl -fsS http://127.0.0.1:8000/healthz >/dev/null 2>&1; then echo "ok: the app answers"; exit 0; fi

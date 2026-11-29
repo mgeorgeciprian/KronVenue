@@ -473,10 +473,12 @@ class Engine:
             return self._event_dict(self._event_row(c, ev["id"])), before
 
     def ticket_buyers(self, event_id) -> list[dict]:
-        """{order_id, email} of every paid online order of an event that has tickets (door buyers have no address)."""
+        """{order_id, email} of every paid online order of an event that has tickets (door buyers have no address, and an
+        erased buyer's is undeliverable: kronvenue/privacy.py)."""
         rows = self._conn().execute(
             "SELECT id, buyer_email FROM orders WHERE event_id = ? AND status = 'paid' AND qty > 0 AND "
-            "(psp_ref IS NULL OR psp_ref NOT LIKE 'pos-%') ORDER BY created_at, id", (str(event_id),)).fetchall()
+            "(psp_ref IS NULL OR psp_ref NOT LIKE 'pos-%') AND buyer_email NOT LIKE '%.invalid' ORDER BY created_at, id",
+            (str(event_id),)).fetchall()
         return [{"order_id": r["id"], "email": r["buyer_email"]} for r in rows]
 
     def list_public_events(self, city=None) -> list[dict]:

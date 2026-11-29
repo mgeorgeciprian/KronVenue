@@ -8,6 +8,7 @@ cd /srv/kronvenue
 case "${1:-}" in
   webhooks)         exec /usr/bin/python3 scripts/deliver_webhooks.py ;;
   notify)           exec /usr/bin/python3 scripts/notify.py ;;
+  retention)        exec /usr/bin/python3 scripts/retention.py ;;
   crawl)            exec /usr/bin/python3 scripts/crawl.py ;;
   articles-weekend) exec /usr/bin/python3 scripts/articles.py --template weekend ;;
   articles-month)   exec /usr/bin/python3 scripts/articles.py --template concerts --template standup --template free ;;

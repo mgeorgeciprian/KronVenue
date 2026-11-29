@@ -117,8 +117,8 @@ health || die "the app does not answer: journalctl -u kronvenue -n 50"
 systemctl enable kronvenue-mail.service >/dev/null
 systemctl restart kronvenue-mail.service || echo "warning: the mail sender did not start: journalctl -u kronvenue-mail -n 20"
 
-say "Timers (backup, CRM webhooks, daily notices; the optional ones stay off, docs/DEPLOY.md step 12)"
-systemctl enable --now kronvenue-backup.timer kronvenue-webhooks.timer kronvenue-notify.timer
+say "Timers (backup, CRM webhooks, daily notices, data retention report; the optional ones stay off, docs/DEPLOY.md step 12)"
+systemctl enable --now kronvenue-backup.timer kronvenue-webhooks.timer kronvenue-notify.timer kronvenue-retention.timer
 
 say "Firewall"
 ufw allow OpenSSH >/dev/null

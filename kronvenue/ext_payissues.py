@@ -157,7 +157,7 @@ class PayIssues:
         app = self.app
         name = f"dup-refund-{issue['id']}.eml"
         try:
-            if mailer.already_handled(app.outbox, name) or issue["buyer_email"].endswith("@pos.kronvenue.invalid"):
+            if mailer.already_handled(app.outbox, name) or mailer.undeliverable(issue["buyer_email"]):
                 return
             lang = app._order_lang.get(issue["order_id"]) or i18n.DEFAULT
             tr = i18n.tr

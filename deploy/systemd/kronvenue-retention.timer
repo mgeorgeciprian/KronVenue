@@ -1,0 +1,11 @@
+[Unit]
+Description=KronVenue personal data retention (a report only until KRONVENUE_RETENTION=on)
+
+[Timer]
+OnCalendar=*-*-* 04:15:00
+RandomizedDelaySec=10min
+Persistent=true
+Unit=kronvenue-task@retention.service
+
+[Install]
+WantedBy=timers.target

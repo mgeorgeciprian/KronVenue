@@ -173,7 +173,8 @@ class KitFiles(unittest.TestCase):
             self.assertTrue((ROOT / sh).is_file(), sh)
 
     def test_setup_and_update_enable_the_safe_timers_only(self):
-        default = {"kronvenue-backup.timer", "kronvenue-webhooks.timer", "kronvenue-notify.timer"}
+        # retention is safe too: it only reports until KRONVENUE_RETENTION=on (kronvenue/privacy.py)
+        default = {"kronvenue-backup.timer", "kronvenue-webhooks.timer", "kronvenue-notify.timer", "kronvenue-retention.timer"}
         for name in ("setup.sh", "update.sh"):
             lines = re.findall(r"enable (?:--now )?([^\n]+)", read(DEPLOY / name))
             enabled = {t for line in lines for t in re.findall(r"(kronvenue-[a-z-]+\.timer)", line)}

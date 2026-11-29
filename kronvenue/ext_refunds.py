@@ -288,7 +288,7 @@ class Refunds:
         try:
             order = self.engine.get_order(order_id)
             name = f"refund-{order['id']}.eml"
-            if order["buyer_email"].endswith("@pos.kronvenue.invalid") or mailer.already_handled(app.outbox, name):
+            if mailer.undeliverable(order["buyer_email"]) or mailer.already_handled(app.outbox, name):
                 return
             lang = app._order_lang.get(order["id"]) or i18n.DEFAULT
             event = app.event_for_order(order["event_id"]) or {}
@@ -466,7 +466,7 @@ class Refunds:
         name = f"refund-failed-{order_id}.eml"
         try:
             order = self.engine.get_order(order_id)
-            if order["buyer_email"].endswith("@pos.kronvenue.invalid") or mailer.already_handled(app.outbox, name):
+            if mailer.undeliverable(order["buyer_email"]) or mailer.already_handled(app.outbox, name):
                 return
             lang = app._order_lang.get(order_id) or i18n.DEFAULT
             event = app.event_for_order(order["event_id"]) or {}

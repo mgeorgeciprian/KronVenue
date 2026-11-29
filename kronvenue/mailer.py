@@ -90,6 +90,12 @@ def config_from_env(env) -> SmtpConfig | None:
                       sender_name=name or "KronVenue", reply_to=reply)
 
 
+def undeliverable(addr: str) -> bool:
+    """An address nothing is ever sent to: a door sale's synthetic buyer, or a buyer whose data was erased (both in the
+    reserved .invalid domain)."""
+    return not addr or addr.strip().lower().endswith(".invalid")
+
+
 def _plain_address(addr: str) -> bool:
     return bool(addr) and addr.count("@") == 1 and "\r" not in addr and "\n" not in addr and " " not in addr \
         and "." in addr.split("@")[1]
