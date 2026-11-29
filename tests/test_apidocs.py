@@ -73,6 +73,8 @@ OTHER_EXTENSIONS = {
                              "money moves the venue confirms in the page, not part of the integrator contract; the "
                              "docs say so in 'Not available yet'; documented in docs/STRIPE.md; tested in "
                              "tests/test_refunds.py",
+    "kronvenue.ext_payissues": "closing a second payment (refund it or mark it settled) from the Dashboard; venue-only "
+                               "money moves confirmed in the page; tested in tests/test_payissues.py",
     "kronvenue.ext_eventedit": "changing an event from the Dashboard (PATCH /api/events/ID, venue key); the docs mention "
                                "it next to the event's life cycle; tested in tests/test_eventedit.py",
     "kronvenue.ext_export": "the venue's monthly CSV export for its accountant, downloaded from the Dashboard; a file "

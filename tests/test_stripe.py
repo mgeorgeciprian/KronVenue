@@ -377,6 +377,19 @@ class Refunds(StripeCase):
         self.assertEqual(self.refund(h, ev, ref).status, 502, "a refund Stripe marks failed is not a refund")
         self.assertEqual(self.engine.get_order(oid)["status"], "paid")
 
+    def test_a_second_payment_is_given_back_on_its_own_payment_intent(self):
+        h, ev, oid, ref, total = self.paid()
+        self.assertEqual(self.webhook(self.paid_event(oid, total, pi="pi_test_dup")).status, 200)
+        (issue,) = self.req("GET", "/api/venues/me/dashboard", headers=h).json()["payment_issues"]["items"]
+        r = self.req("POST", f"/api/venues/me/payment-issues/{issue['id']}/refund", headers=h, body={})
+        self.assertEqual(r.status, 200, r.text)
+        (call_,) = self.stripe.posts("/v1/refunds")
+        self.assertEqual((call_["form"]["payment_intent"], call_["form"]["refund_application_fee"]), ("pi_test_dup", "true"))
+        self.assertEqual(call_["headers"]["stripe-account"], "acct_test1")
+        self.assertEqual(call_["headers"]["idempotency-key"], f"kv-refund-dup-{issue['id']}")
+        o = self.engine.get_order(oid)
+        self.assertEqual((o["status"], o["psp_ref"]), ("paid", "pi_test_9"), "the first payment and the tickets stand")
+
     def charge_refunded(self, pi, full=True):
         return {"id": f"evt_{uuid.uuid4().hex[:12]}", "type": "charge.refunded", "account": "acct_test1",
                 "data": {"object": {"id": "ch_test_1", "object": "charge", "payment_intent": pi, "refunded": full,

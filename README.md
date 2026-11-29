@@ -98,10 +98,10 @@ on a server, follow `docs/DEPLOY.md` (`sudo bash deploy/setup.sh --domain exampl
 ## Known gaps
 
 - **Real payments and fee collection.** Fees are displayed but never collected; at the door the venue takes the money itself (cash or its own card terminal), so there is no card reader linked to KronVenue.
-- **Double payment:** a second payment on an already-paid order is now recorded once (`payment_exceptions`, dashboard,
-  `GET /api/admin/v1/payment-issues`), but nothing refunds that second payment: the owner refunds it at the provider, and there is
-  no "resolve" call or button yet (set `status = 'resolved'` on the server). A second payment with the order's own `psp_ref`
-  (a provider sending two event types for one payment) is treated as the same payment. The `/admin` page does not list them yet.
+- **Double payment:** a second payment on an already-paid order is recorded once (`payment_exceptions`, dashboard,
+  `GET /api/admin/v1/payment-issues`); the venue gives it back from the Dashboard (the provider refunds that payment and the
+  buyer is e-mailed) or marks it resolved (`ext_payissues.py`). A second payment with the order's own `psp_ref` (a provider
+  sending two event types for one payment) is treated as the same payment. The `/admin` page does not list them yet.
 - **Abuse limits** are in memory per process; rotating emails or IPs can still hoard holds (needs email verification or a captcha).
 - **Door code is 6 digits** and unlocks the event key; no way yet to rotate `key_version` for a lost phone. API keys never rotate.
 - **Offline scanners** can admit the same ticket twice until they sync; conflicts show afterwards.

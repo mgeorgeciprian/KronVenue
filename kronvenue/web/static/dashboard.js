@@ -92,11 +92,48 @@
     if (!open) return;
     $('pay-issues-h').textContent = t('dash.pay_issues_h', { n: open });
     (p.items || []).forEach(function (x) {
-      list.appendChild(h('li', {}, t('dash.pay_issue_line', {
-        event: x.event_title, ref: x.psp_ref, when: KV.when(x.created_at), order: x.order_id,
-        amount: x.amount_bani === null || x.amount_bani === undefined ? t('dash.pay_issue_noamount') : KV.money(x.amount_bani)
-      })));
+      var amount = x.amount_bani === null || x.amount_bani === undefined ? t('dash.pay_issue_noamount') : KV.money(x.amount_bani);
+      var li = h('li', {}, [h('span', {}, t('dash.pay_issue_line', {
+        event: x.event_title, ref: x.psp_ref, when: KV.when(x.created_at), order: x.order_id, amount: amount
+      }))]);
+      li.appendChild(issueActions(x, amount));          /* the dashboard lists only the open ones */
+      list.appendChild(li);
     });
+  }
+
+  /* close a second payment (ext_payissues): give it back through the provider, or mark it settled; asked in the page */
+  function issueActions(x, amount) {
+    var msg = h('p', { 'class': 'msg', role: 'status' });
+    var refund = h('button', { 'class': 'btn small', type: 'button' }, t('payiss.refund'));
+    var resolve = h('button', { 'class': 'btn small', type: 'button' }, t('payiss.resolve'));
+    var ask = h('div', { 'class': 'pay-ask', hidden: '' });
+    function askThen(text, yesLabel, path, done) {
+      ask.textContent = '';
+      var yes = h('button', { 'class': 'btn small primary', type: 'button' }, yesLabel);
+      var no = h('button', { 'class': 'btn small', type: 'button' }, t('payiss.no'));
+      ask.appendChild(h('p', {}, text));
+      ask.appendChild(h('p', { 'class': 'actions' }, [yes, no]));
+      ask.hidden = false;
+      yes.focus();
+      no.addEventListener('click', function () { ask.hidden = true; refund.focus(); });
+      yes.addEventListener('click', function () {
+        KV.busy(yes, true);
+        KV.api('/api/venues/me/payment-issues/' + encodeURIComponent(x.id) + path, { method: 'POST', auth: true, body: {} })
+          .then(function (r) {
+            KV.busy(yes, false);
+            if (!r.ok) { msg.className = 'msg bad'; msg.textContent = KV.errMsg(r); return; }
+            KV.toast(t(done), 'ok');
+            load();
+          });
+      });
+    }
+    refund.addEventListener('click', function () {
+      askThen(t('payiss.ask_refund', { amount: amount }), t('payiss.yes_refund', { amount: amount }), '/refund', 'payiss.done_refund');
+    });
+    resolve.addEventListener('click', function () {
+      askThen(t('payiss.ask_resolve'), t('payiss.yes_resolve'), '/resolve', 'payiss.done_resolve');
+    });
+    return h('div', { 'class': 'pay-actions' }, [h('p', { 'class': 'actions' }, [refund, resolve]), ask, msg]);
   }
 
   var hallRows = {};

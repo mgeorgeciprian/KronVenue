@@ -90,8 +90,8 @@ RO = {
     "dash.loading": "Se încarcă...",
     "dash.pay_issues_h": "Probleme de plată deschise: {n}",
     "dash.pay_issues_p": "Aceste comenzi erau deja plătite și au mai primit o plată: cumpărătorul a plătit de două ori. "
-                         "Comanda și biletele rămân la fel. Returnează a doua plată din contul furnizorului de plăți "
-                         "(KronVenue nu o returnează singur).",
+                         "Comanda și biletele rămân la fel. Returnează a doua plată cu butonul de la fiecare; dacă ai "
+                         "returnat-o altfel (din contul Stripe), marcheaz-o rezolvată. Nimic nu se returnează singur.",
     "dash.pay_issue_line": "{event}: a doua plată de {amount} (referința {ref}), primită pe {when}. Comanda {order}.",
     "dash.pay_issue_noamount": "sumă necomunicată",
     "status.draft": "Ciornă", "status.published": "Publicat", "status.cancelled": "Anulat",
@@ -286,8 +286,8 @@ EN = {
     "dash.loading": "Loading...",
     "dash.pay_issues_h": "Open payment issues: {n}",
     "dash.pay_issues_p": "These orders were already paid and received another payment: the buyer paid twice. The order "
-                         "and its tickets stay as they are. Refund the second payment from the payment provider's account "
-                         "(KronVenue does not refund it by itself).",
+                         "and its tickets stay as they are. Give the second payment back with the button on each; if you "
+                         "gave it back another way (in your Stripe account), mark it resolved. Nothing is refunded by itself.",
     "dash.pay_issue_line": "{event}: second payment of {amount} (reference {ref}), received on {when}. Order {order}.",
     "dash.pay_issue_noamount": "amount not given",
     "status.draft": "Draft", "status.published": "Published", "status.cancelled": "Cancelled",

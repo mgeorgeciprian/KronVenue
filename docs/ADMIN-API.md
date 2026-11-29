@@ -227,9 +227,11 @@ Second payments on orders that were already paid: the payment webhook brought a 
 payment reference (`psp_ref`) other than the order's own, so the buyer was charged twice. The order and its tickets do
 not change; the payment is recorded **once** (a replay of the same event, or another event for the same `psp_ref`,
 adds nothing), whatever its amount, as kind `duplicate_payment` with status `open`. The venue sees the open ones on its
-dashboard. Nothing is refunded automatically: refund the second payment at the payment provider. There is no "resolve"
-call yet: after the refund, set `status = 'resolved'` in `payment_exceptions` on the server (the table is in
-`migrations/012_payment_exceptions.sql`).
+dashboard, each with two buttons (`kronvenue/ext_payissues.py`): "Refund the second payment" gives that payment back
+whole at the provider (Stripe: its own payment intent, with its application fee) and e-mails the buyer; "Mark as resolved"
+closes it when the money was settled another way. Either way the issue becomes `resolved`, what was done is kept in
+`payment_issue_actions` (`migrations/018_payment_issue_actions.sql`), and the first payment and the tickets stand.
+Nothing is refunded automatically.
 
 ```sh
 curl -sS "$KV/payment-issues?status=open&page=1&per_page=25" -H "Authorization: Bearer $KV_ADMIN_TOKEN"

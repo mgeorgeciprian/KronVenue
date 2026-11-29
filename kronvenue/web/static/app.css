@@ -281,7 +281,8 @@ header.site .vm-hint { border: 1.5px dashed var(--ink-line-strong); margin: var(
 .card.pay-issues { background: var(--warn-wash); border: 2px solid var(--warn); }
 .card.pay-issues > h2 { margin-top: 0; color: var(--warn); }
 .card.pay-issues > h2::before { content: "! "; font-weight: 900; }
-.card.pay-issues li { overflow-wrap: anywhere; }
+.card.pay-issues li { overflow-wrap: anywhere; margin-bottom: var(--s3); }
+.card.pay-issues .pay-actions .actions { margin: var(--s2) 0 0; }
 footer.site {
   background: var(--ink-bg); color: var(--ink-muted); font-size: var(--fs-sm); border-top: 1px solid var(--ink-edge);
   padding: var(--s6) 0 calc(var(--s6) + env(safe-area-inset-bottom));

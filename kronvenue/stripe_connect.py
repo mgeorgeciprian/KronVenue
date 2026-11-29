@@ -328,11 +328,19 @@ class StripeConnectProvider(PaymentProvider):
         processing fee, which the platform paid. Idempotent per order (`kv-refund-<order>`): a retry, a double click or
         a second server answers with the same refund."""
         oid = str(order.get("order_id") or order.get("id"))
+        return self._refund(oid, str(order.get("psp_ref") or ""), f"kv-refund-{oid}", order.get("total_bani"))
+
+    def refund_payment(self, order: dict, psp_ref: str, key: str) -> dict:
+        """Give back ONE payment of an order: a second payment on an order that was already paid (a payment issue).
+        Whole, with its application fee; idempotent per `key` (the issue id). The order itself is not touched."""
+        oid = str(order.get("order_id") or order.get("id"))
+        return self._refund(oid, str(psp_ref or ""), f"kv-refund-{key}", None)
+
+    def _refund(self, oid: str, ref: str, idem: str, expected) -> dict:
         row = self.store.checkout_for_order(oid)
         if row is None:
             raise PaymentError("not_refundable", "this order was not paid through Stripe")
         acct = row["account_id"]
-        ref = str(order.get("psp_ref") or "")
         try:
             if ref.startswith("cs_"):              # kept when Stripe sent no payment intent with the session
                 session = self.client.request("GET", f"/v1/checkout/sessions/{urllib.parse.quote(ref)}", account=acct)
@@ -341,7 +349,7 @@ class StripeConnectProvider(PaymentProvider):
                 raise PaymentError("not_refundable", "no Stripe payment to refund")
             refund = self.client.request("POST", "/v1/refunds", {
                 "payment_intent": ref, "refund_application_fee": True, "reason": "requested_by_customer",
-                "metadata": {"kronvenue_order_id": oid}}, account=acct, idempotency_key=f"kv-refund-{oid}")
+                "metadata": {"kronvenue_order_id": oid}}, account=acct, idempotency_key=idem)
         except StripeError as e:
             if e.code == "charge_already_refunded":  # refunded earlier, for example in the Stripe Dashboard
                 return {"refund_ref": "", "status": "succeeded"}
@@ -349,7 +357,7 @@ class StripeConnectProvider(PaymentProvider):
         rid, status = str(refund.get("id") or ""), refund.get("status")
         if not rid.startswith("re_") or status in ("failed", "canceled"):
             raise PaymentError("refund_failed", f"Stripe refund status: {status}")
-        if refund.get("amount") != order.get("total_bani"):
+        if expected is not None and refund.get("amount") != expected:
             log.warning("refund amount differs from the order total for one order")
         return {"refund_ref": rid, "status": "pending" if status in ("pending", "requires_action") else "succeeded"}
 

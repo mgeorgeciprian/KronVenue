@@ -55,6 +55,11 @@ class PaymentProvider(ABC):
         Must be safe to call again for the same order (one refund at the provider, whatever the retries)."""
         raise PaymentError("not_supported", "this payment provider cannot refund")
 
+    def refund_payment(self, order: dict, psp_ref: str, key: str) -> dict:
+        """Give back ONE payment of an order (`psp_ref`): a second payment on an order that was already paid. Same answer
+        as `refund`; idempotent per `key`. The order and its tickets are not the provider's business here."""
+        raise PaymentError("not_supported", "this payment provider cannot refund")
+
 
 class FakeProvider(PaymentProvider):
     """Test-mode provider. Webhooks are signed with HMAC-SHA256 in header `x-fake-signature`.
@@ -84,6 +89,9 @@ class FakeProvider(PaymentProvider):
         """Test mode: no money moved, so the refund is immediate. The reference is stable, like a real idempotent one."""
         oid = str(order.get("order_id") or order.get("id"))
         return {"refund_ref": f"fake-refund-{oid}", "status": "succeeded"}
+
+    def refund_payment(self, order: dict, psp_ref: str, key: str) -> dict:
+        return {"refund_ref": f"fake-refund-{key}", "status": "succeeded"}
 
     def sign(self, body: bytes) -> str:
         return hmac.new(self._secret, body, hashlib.sha256).hexdigest()

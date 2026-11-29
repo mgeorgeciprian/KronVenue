@@ -1014,6 +1014,27 @@ class Engine:
                   "order_total_bani": r["order_total_bani"]} for r in rows]
         return {"open": open_n, "total": total, "items": items}
 
+    def payment_issue(self, venue_id, issue_id) -> dict:
+        """One recorded second payment of this venue's orders (another venue's is 'not found'), with what a refund needs:
+        the second payment's reference and amount, the order and its buyer address (for the server only)."""
+        r = self._conn().execute(
+            "SELECT x.*, o.event_id, o.buyer_email, o.total_bani AS order_total_bani, e.title, e.venue_id "
+            "FROM payment_exceptions x JOIN orders o ON o.id = x.order_id JOIN events e ON e.id = o.event_id "
+            "WHERE x.id = ?", (str(issue_id),)).fetchone()
+        if r is None or r["venue_id"] != str(venue_id):
+            raise EngineError("not_found", "payment issue not found")
+        return {"id": r["id"], "status": r["status"], "order_id": r["order_id"], "event_id": r["event_id"],
+                "event_title": r["title"], "psp_ref": r["psp_ref"], "amount_bani": r["amount_bani"],
+                "order_total_bani": r["order_total_bani"], "buyer_email": r["buyer_email"], "created_at": r["created_at"]}
+
+    def resolve_payment_issue(self, venue_id, issue_id) -> dict:
+        """Close a second payment of this venue's orders (refunded through the app or settled by hand). Repeating it
+        changes nothing. The order and its tickets are not touched."""
+        self.payment_issue(venue_id, issue_id)
+        with self._tx() as c:
+            c.execute("UPDATE payment_exceptions SET status = 'resolved' WHERE id = ? AND status = 'open'", (str(issue_id),))
+        return self.payment_issue(venue_id, issue_id)
+
     ATTENDEE_STATUSES = ("paid", "pending", "refund_due", "refunded")
 
     def list_attendees(self, venue_id, event_id, *, status=None, limit=500, offset=0,
