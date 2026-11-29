@@ -73,6 +73,8 @@ OTHER_EXTENSIONS = {
                              "money moves the venue confirms in the page, not part of the integrator contract; the "
                              "docs say so in 'Not available yet'; documented in docs/STRIPE.md; tested in "
                              "tests/test_refunds.py",
+    "kronvenue.ext_eventedit": "changing an event from the Dashboard (PATCH /api/events/ID, venue key); the docs mention "
+                               "it next to the event's life cycle; tested in tests/test_eventedit.py",
     "kronvenue.ext_export": "the venue's monthly CSV export for its accountant, downloaded from the Dashboard; a file "
                             "for people, not part of the integrator contract; tested in tests/test_export.py",
 }
@@ -866,7 +868,7 @@ class OpenApiDocument(Docs):
         i = r"([A-Za-z0-9-]{1,64})"
         have = {(m, rx.pattern) for m, rx, _h in self.app.routes}
         for method, pattern in [("GET", "/api/orders"), ("GET", "/api/tickets"), ("GET", "/api/events"),
-                                ("GET", f"/api/events/{i}"), ("PUT", f"/api/events/{i}"), ("PATCH", f"/api/events/{i}"),
+                                ("GET", f"/api/events/{i}"), ("PUT", f"/api/events/{i}"),
                                 ("DELETE", f"/api/events/{i}"),
                                 ("POST", f"/api/events/{i}/unpublish"), ("POST", f"/api/orders/{i}/refund"),
                                 ("POST", "/api/refunds"), ("POST", "/api/webhooks/outbound"),

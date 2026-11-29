@@ -638,7 +638,7 @@ def dashboard_page(lang: str) -> str:
 <p class="error" id="board-err" role="alert"></p>
 """
     return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js", "consentdash.js", "pricesdash.js", "legaldash.js",
-                                                         "refundsdash.js", "exportdash.js"),
+                                                         "refundsdash.js", "exportdash.js", "editdash.js"),
                   noindex=True, page="dashboard", styles=("prices.css",))
 
 

@@ -67,6 +67,7 @@
       if (KV.bundlesDash) KV.bundlesDash.mount(li, e); /* bundlesdash.js: pack list and redeemed vouchers of this event */
       if (KV.pricesDash) KV.pricesDash.mount(li, e); /* pricesdash.js: the event's format (2D, 3D ...) and price card */
       if (KV.refundsDash) KV.refundsDash.mount(li, e); /* refundsdash.js: online orders, full refunds, cancel the event */
+      if (KV.editDash) KV.editDash.mount(li, e); /* editdash.js: change title, date, tickets, price; buyers told of a new date */
     });
     $('login').hidden = true;
     $('board').hidden = false;
@@ -102,6 +103,8 @@
   function hallLink(e, label, aria) {
     return h('a', { 'class': 'btn', href: '/hall/' + encodeURIComponent(e.id), 'aria-label': t(aria, { title: e.title }) }, t(label));
   }
+
+  KV.dashReload = function () { load(); };   /* the row panels (editdash.js) redraw the board after a change */
 
   function load() {
     $('board-err').textContent = '';

@@ -305,6 +305,11 @@ footer.site .legal-foot a { color: inherit; text-decoration: underline; text-und
 .rf-list > li > span:first-child { flex: 1 1 16rem; min-width: 0; }
 .rf-ask { flex-basis: 100%; }
 .card.rf-cancel { margin-top: var(--s3); border: 2px solid var(--bad); }
+/* edit an event under its dashboard row (editdash.js) */
+.ed-panel { margin-top: var(--s3); padding-top: var(--s3); border-top: 1px dashed var(--line-strong); }
+.ed-panel h4 { margin: 0 0 var(--s2); font-size: var(--fs-md); }
+.ed-row { display: grid; gap: 0 var(--s4); grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); }
+.ed-row > .field { min-width: 0; }
 /* door till setup (/door, posadmin.js): the device code is read aloud and typed on another device */
 .door-code-value { font-size: var(--fs-2xl); font-weight: 800; letter-spacing: .2em; margin: var(--s2) 0; }
 #door-devices > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s3); }

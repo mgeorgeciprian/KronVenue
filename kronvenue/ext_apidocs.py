@@ -332,8 +332,8 @@ _EN = {
     # --- events
     "docs.ev_life_p": "An event starts as `draft` and becomes `published` with `POST /api/events/ID/publish` (safe to "
                       "repeat). Only public, published, upcoming events are in the public list. There is no call yet "
-                      "to edit or delete an event (a venue cancels one in its Dashboard; its page then answers `410 "
-                      "event_cancelled`). When KronVenue publishes a new version of the venue "
+                      "to delete an event. A venue changes one (title, date, tickets, price while nothing is sold) or "
+                      "cancels it in its Dashboard; a cancelled event's page answers `410 event_cancelled`. When KronVenue publishes a new version of the venue "
                       "contract, a venue that accepted an earlier version gets `403 contract_required` from publish "
                       "until it accepts the new one in its Dashboard; events already published keep selling.",
     "docs.ev_cap_p": "`capacity` is at most the venue capacity (1 to {cap}). `remaining` is capacity minus tickets sold "
@@ -576,9 +576,9 @@ _EN = {
                  "not build on a feature before it appears in the OpenAPI file.",
     "docs.gp_tag_na": "Not available yet", "docs.gp_tag_limit": "Limit today",
     "docs.gp_li1": "No outbound webhooks: repeat `GET /api/orders/ID`.",
-    "docs.gp_li2": "No call to list orders or tickets, to edit or unpublish an event or to void a single ticket. "
-                   "Cancelling an event and refunding orders (always in full) are done by the venue in its Dashboard, "
-                   "not through this API. The dashboard call gives totals per event only.",
+    "docs.gp_li2": "No call to list orders or tickets, to unpublish an event or to void a single ticket. Changing, "
+                   "cancelling an event and refunding orders (always in full) are done by the venue in its Dashboard, "
+                   "not through this documented API. The dashboard call gives totals per event only.",
     "docs.gp_li3": "The public event list has no pagination and one filter only, `city`.",
     "docs.gp_li4": "API keys do not rotate, and there is no API versioning, no per-key limit and no scoped key.",
     "docs.gp_li5": "Fees are calculated but not collected, and only a fake payment provider exists. A real "
@@ -846,8 +846,9 @@ _RO = {
     "docs.li_seatmap": "Harta locurilor, prețul locurilor și anulările",
     "docs.ev_life_p": "Un eveniment începe ca `draft` și devine `published` prin `POST /api/events/ID/publish` (se "
                       "poate repeta fără risc). În lista publică apar doar evenimentele publice, publicate și "
-                      "viitoare. Încă nu există apel pentru modificarea sau ștergerea unui eveniment (localul îl poate anula din "
-                      "Panou; pagina lui răspunde apoi `410 event_cancelled`). Când "
+                      "viitoare. Încă nu există apel pentru ștergerea unui eveniment. Localul îl modifică (titlu, dată, bilete, preț "
+                      "cât nu s-a vândut nimic) sau îl anulează din Panou; pagina unui eveniment anulat răspunde `410 "
+                      "event_cancelled`. Când "
                       "KronVenue publică o versiune nouă a contractului pentru localuri, un local care a acceptat o "
                       "versiune anterioară primește `403 contract_required` la publicare până acceptă noua versiune "
                       "în Panou; evenimentele deja publicate se vând în continuare.",
@@ -1099,9 +1100,9 @@ _RO = {
                  "sau o dată: nu construi pe o funcție înainte să apară în fișierul OpenAPI.",
     "docs.gp_tag_na": "Încă indisponibil", "docs.gp_tag_limit": "Limită acum",
     "docs.gp_li1": "Fără webhook-uri de ieșire: repetă `GET /api/orders/ID`.",
-    "docs.gp_li2": "Nu există apel pentru listarea comenzilor sau a biletelor, pentru modificarea sau retragerea "
-                   "unui eveniment ori pentru anularea unui singur bilet. Anularea unui eveniment și rambursarea "
-                   "comenzilor (mereu integrală) le face localul din Panou, nu prin acest API. Panoul dă doar totaluri "
+    "docs.gp_li2": "Nu există apel pentru listarea comenzilor sau a biletelor, pentru retragerea unui eveniment ori "
+                   "pentru anularea unui singur bilet. Modificarea și anularea unui eveniment și rambursarea comenzilor "
+                   "(mereu integrală) le face localul din Panou, nu prin acest API documentat. Panoul dă doar totaluri "
                    "pe eveniment.",
     "docs.gp_li3": "Lista publică de evenimente nu are paginare și are un singur filtru, `city`.",
     "docs.gp_li4": "Cheile API nu se rotesc și nu există versionare a API-ului, limite pe cheie sau chei cu drepturi "

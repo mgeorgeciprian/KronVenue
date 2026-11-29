@@ -411,6 +411,74 @@ class Engine:
                       "WHERE id=? AND status='draft'", (tier, flat, capacity, _iso(now), ev["id"]))
             return self._event_dict(self._event_row(c, ev["id"]))
 
+    EDITABLE = ("title", "starts_at", "capacity", "price_bani", "require_phone")
+
+    def update_event(self, venue_id, event_id, changes: dict) -> tuple[dict, dict]:
+        """Change an event of this venue (ext_eventedit). Returns (event, before): `before` holds the old value of each
+        field that really changed. A draft takes any change. A published event that has not started takes a new title,
+        start (the buyers are told by the caller), capacity (not below the tickets sold and held, not above the venue's
+        capacity, a free-trial event at most pricing.FREE_EVENT_MAX_TICKETS), price (only while nothing is sold or held,
+        so two buyers never pay two prices for one ticket) and the phone setting. A seated event keeps the capacity of
+        its hall. A cancelled event takes nothing. Unknown fields are refused."""
+        if not isinstance(changes, dict) or not changes:
+            raise EngineError("bad_input", "nothing to change")
+        unknown = sorted(set(changes) - set(self.EDITABLE))
+        if unknown:
+            raise EngineError("bad_input", f"{unknown[0]} cannot be changed")
+        new: dict = {}
+        if "title" in changes:
+            new["title"] = _text(changes["title"], "title")
+        if "starts_at" in changes:
+            try:
+                new["starts_at"] = _iso(validation.event_start(changes["starts_at"], now=self._now(), field="starts_at"))
+            except validation.ValidationError as e:
+                raise _invalid(e, {"date_required": "starts_at must be an ISO-8601 string",
+                                   "date_invalid": "starts_at is not a valid ISO-8601 time",
+                                   "date_in_past": "starts_at must be in the future"}.get(
+                                       e.code, "starts_at is outside the allowed range")) from None
+        if "capacity" in changes:
+            new["capacity"] = _int(changes["capacity"], "capacity", 1, 5000)
+        if "price_bani" in changes:
+            new["price_bani"] = _int(changes["price_bani"], "price_bani", 0, 100_000_000)
+        if "require_phone" in changes:
+            if not isinstance(changes["require_phone"], bool):
+                raise EngineError("bad_input", "require_phone must be true or false")
+            new["require_phone"] = 1 if changes["require_phone"] else 0
+        with self._tx() as c:
+            ev = self._event_row(c, event_id)
+            if ev["venue_id"] != str(venue_id):
+                raise EngineError("not_found", "event not found")
+            if ev["status"] == "cancelled":
+                raise EngineError("not_active", "a cancelled event cannot be changed")
+            published = ev["status"] == "published"
+            if published and ev["starts_at"] <= _iso(self._now()):
+                raise EngineError("expired", "event already started")
+            new = {k: v for k, v in new.items() if v != ev[k]}
+            if "capacity" in new:
+                if c.execute("SELECT 1 FROM seat_layouts WHERE event_id = ?", (ev["id"],)).fetchone() is not None:
+                    raise EngineError("bad_input", "the capacity of a seated event follows its hall")
+                venue = self._venue_row(c, ev["venue_id"])
+                if new["capacity"] > venue["capacity"]:
+                    raise EngineError("bad_input", "event capacity exceeds venue capacity")
+                if new["capacity"] < ev["sold"]:
+                    raise EngineError("bad_input", f"capacity cannot go below the {ev['sold']} tickets sold or held")
+                if ev["tier"] == "free_trial" and new["capacity"] > pricing.FREE_EVENT_MAX_TICKETS:
+                    raise EngineError("bad_input", f"a free-trial event has at most {pricing.FREE_EVENT_MAX_TICKETS} tickets")
+            if "price_bani" in new and published and ev["sold"] > 0:
+                raise EngineError("not_active", "the price can change only while no ticket is sold or held")
+            if new:
+                sets = ", ".join(f"{k} = ?" for k in new)
+                c.execute(f"UPDATE events SET {sets} WHERE id = ?", (*new.values(), ev["id"]))
+            before = {k: (bool(ev[k]) if k == "require_phone" else ev[k]) for k in new}
+            return self._event_dict(self._event_row(c, ev["id"])), before
+
+    def ticket_buyers(self, event_id) -> list[dict]:
+        """{order_id, email} of every paid online order of an event that has tickets (door buyers have no address)."""
+        rows = self._conn().execute(
+            "SELECT id, buyer_email FROM orders WHERE event_id = ? AND status = 'paid' AND qty > 0 AND "
+            "(psp_ref IS NULL OR psp_ref NOT LIKE 'pos-%') ORDER BY created_at, id", (str(event_id),)).fetchall()
+        return [{"order_id": r["id"], "email": r["buyer_email"]} for r in rows]
+
     def list_public_events(self, city=None) -> list[dict]:
         sql = ("SELECT e.* FROM events e JOIN venues v ON v.id = e.venue_id "
                "WHERE e.visibility = 'public' AND e.status = 'published' AND e.starts_at > ?")
