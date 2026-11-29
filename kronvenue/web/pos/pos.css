@@ -165,6 +165,16 @@ form .btn.primary { width: 100%; margin-top: 16px; }
 .admit { display: flex; align-items: flex-start; gap: 12px; margin: 0 0 16px; padding: 12px; border: 2px solid var(--line); border-radius: var(--radius); background: var(--bg-2); }
 .admit input { flex: none; width: 28px; height: 28px; margin: 0; accent-color: var(--accent); }
 .admit label { font-weight: 700; cursor: pointer; }
+/* member at the till: card + e-mail -> code -> member price, and points */
+.member { margin: 0 0 16px; padding: 12px 14px; border: 2px solid var(--line); border-radius: var(--radius); background: var(--bg-2); }
+.member h2 { margin: 0 0 4px; font-size: 1.1rem; }
+.member .row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.member .on { margin: 0; font-weight: 700; }
+.member .tick { display: flex; align-items: flex-start; gap: 12px; margin: 12px 0 0; }
+.member .tick input { flex: none; width: 28px; height: 28px; margin: 0; accent-color: var(--accent); }
+.member .tick label { margin: 0; cursor: pointer; }
+.pay-lines { list-style: none; margin: -8px 0 16px; padding: 0; color: var(--muted); }
+.pay-lines li { padding: 2px 0; }
 .admitted-badge { display: inline-block; padding: 4px 10px; border-radius: 6px; border: 2px solid currentColor; font-weight: 800; }
 .methods .btn.big { min-height: 96px; font-size: 1.3rem; }
 

@@ -11,7 +11,7 @@
   var seated = root.dataset.seated === '1';
   var invite = new URLSearchParams(location.search).get('invite');
   var q = invite ? '?invite=' + encodeURIComponent(invite) : '';
-  var data = null, counts = {}, seatCat = {}, member = null, pending = null;
+  var data = null, counts = {}, seatCat = {}, member = null, pending = null, usePoints = false;
   var quote = null, quoteKey = '', timer = null;
   var msg = $('prices-msg');
   var qtyField = (!seated && $('qty')) ? $('qty').closest('.field') : null;
@@ -111,9 +111,18 @@
     if (!data || !data.members || bundlesOn()) return;
     if (member) {
       var off = h('button', { type: 'button', 'class': 'btn small' }, t('price.js_member_off'));
-      off.addEventListener('click', function () { member = null; drawMember(); ask(); });
-      box.appendChild(h('div', { 'class': 'card note member-on', role: 'status' }, [
-        h('p', {}, member.left > 0 ? t('price.js_member_on', { tier: member.tier_name, n: member.left }) : t('price.js_member_none')), h('p', {}, [off])]));
+      off.addEventListener('click', function () { member = null; usePoints = false; drawMember(); ask(); });
+      var note = h('div', { 'class': 'card note member-on', role: 'status' }, [
+        h('p', {}, member.left > 0 ? t('price.js_member_on', { tier: member.tier_name, n: member.left }) : t('price.js_member_none'))]);
+      var worth = Math.floor(member.points * member.value / 100);
+      if (worth > 0) {                                   /* the venue takes points and they are worth at least 1 ban */
+        var cb = h('input', { type: 'checkbox', id: 'mc-points' });
+        cb.checked = usePoints;
+        cb.addEventListener('change', function () { usePoints = cb.checked; ask(); });
+        note.appendChild(h('p', { 'class': 'pc-check' }, [cb, h('label', { 'for': 'mc-points' }, t('price.js_points_use', { n: member.points, value: KV.money(worth) }))]));
+      }
+      note.appendChild(h('p', {}, [off]));
+      box.appendChild(note);
       return;
     }
     var det = h('details', { 'class': 'member-box' }, [h('summary', {}, t('price.js_member_q', { name: data.members.name }))]);
@@ -149,7 +158,9 @@
             return;
           }
           pending = null;
-          member = { token: r.data.member_token, tier_name: r.data.tier_name, left: r.data.left };
+          member = { token: r.data.member_token, tier_name: r.data.tier_name, left: r.data.left,
+                     points: r.data.points || 0, value: r.data.points_value_bani || 0 };
+          usePoints = false;
           say(''); drawMember(); ask();
         });
       });
@@ -191,11 +202,19 @@
     quote.tickets.forEach(function (tk) {
       var g = tk.label + (tk.seat ? ' · ' + tk.seat : '') + (tk.member ? ' · ' + t('price.member_badge') : '');
       if (!groups[g]) { groups[g] = { n: 0, sum: 0 }; order.push(g); }
-      groups[g].n++; groups[g].sum += tk.price_bani;
+      groups[g].n++; groups[g].sum += tk.price_bani + (tk.points_bani || 0);
     });
     order.forEach(function (g) {
       list.appendChild(h('li', {}, [h('span', {}, t('price.js_line', { n: groups[g].n, label: g })), h('strong', {}, KV.money(groups[g].sum))]));
     });
+    var pts = quote.points;
+    if (pts && pts.used > 0) {
+      list.appendChild(h('li', { 'class': 'pts-line' }, [h('span', {}, t('price.js_points_line', { n: pts.used })), h('strong', {}, '\u2212' + KV.money(pts.bani))]));
+    }
+    if (pts && usePoints) {                            /* online, a card payment under 2 lei is refused: say why less was used */
+      var full = 0; quote.tickets.forEach(function (tk) { full += tk.price_bani + (tk.points_bani || 0); });
+      if (pts.bani < Math.min(full, Math.floor(pts.balance * pts.value_bani / 100))) list.appendChild(h('li', { 'class': 'muted' }, t('price.js_points_min')));
+    }
     $('sum-fee').textContent = KV.money(quote.buyer_fee_bani);
     $('sum-total').textContent = KV.money(quote.total_bani);
     if (btn) btn.textContent = quote.total_bani === 0 ? t('event.buy_free') : t('event.buy_total', { total: KV.money(quote.total_bani) });
@@ -206,6 +225,7 @@
     var body = { categories: ks };
     if (seated) body.seats = seats();
     if (member) body.member_token = member.token;
+    if (member && usePoints) body.use_points = true;
     var key = JSON.stringify(body);
     if (key === quoteKey) { draw(); return; }
     quoteKey = key; quote = null; draw(); notify();
@@ -246,9 +266,9 @@
     active: on,
     total: function () { return quote ? quote.total_bani : null; },
     render: function () { ask(); },
-    extend: function (body) { body.categories = keys(); if (member) body.member_token = member.token; },
-    sig: function () { return JSON.stringify(keys()) + (member ? '|' + member.token : ''); },
-    memberFailed: function () { member = null; drawMember(); ask(); }
+    extend: function (body) { body.categories = keys(); if (member) { body.member_token = member.token; if (usePoints) body.use_points = true; } },
+    sig: function () { return JSON.stringify(keys()) + (member ? '|' + member.token + (usePoints ? '|p' : '') : ''); },
+    memberFailed: function () { member = null; usePoints = false; drawMember(); ask(); }
   };
   load();
 })();

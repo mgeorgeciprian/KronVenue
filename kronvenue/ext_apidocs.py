@@ -1540,7 +1540,7 @@ def _nullable_obj(props: dict, required: list | None = None, description: str | 
 # the schemas _add_extra_schemas may add (tests/test_apidocs.py compares the plain app's document with this list)
 EXTRA_SCHEMAS = ("EventImage", "EventImages", "BundleVariant", "BundleCatalogue", "BundleLine", "BundleQuoteRequest",
                  "BundleQuote", "OrderLine", "Voucher", "OrderVouchers", "PriceCategory", "EventPrices",
-                 "PriceQuoteRequest", "PriceTicket", "PriceQuote", "MemberStartRequest", "MemberStart",
+                 "PriceQuoteRequest", "PricePoints", "PriceTicket", "PriceQuote", "MemberStartRequest", "MemberStart",
                  "MemberVerifyRequest", "MemberVerify", "OrderLinks")
 
 
@@ -1668,9 +1668,21 @@ def _add_extra_schemas(s: dict, extra: set) -> None:
             "categories": _t("array", "One category key per ticket (seats: in the order of `seats`).", minItems=1,
                              maxItems=engine.MAX_QTY, items=text),
             "seats": _t("array", "Seated events: the seat ids.", minItems=1, maxItems=engine.MAX_QTY, items=text),
-            "member_token": _t("string", "From `verifyMemberCheck`.")}, required=[])
+            "member_token": _t("string", "From `verifyMemberCheck`."),
+            "use_points": _t("boolean", "With a `member_token`: the member's points pay what they can of the tickets "
+                                        "(see `PricePoints`).")}, required=[])
+        s["PricePoints"] = _nullable_obj({
+            "balance": _t("integer", "The member's points before this order.", minimum=0),
+            "value_bani": _t("integer", "What 100 points are worth at this venue, in bani (0: points cannot pay).",
+                             minimum=0),
+            "used": _t("integer", "Points this order uses (`use_points`).", minimum=0),
+            "bani": _t("integer", "What they take off the tickets.", minimum=0)},
+            description="With a `member_token`. Points pay the dearest ticket first; what is left to pay by card is "
+                        "never under 2.00 RON (then fewer points are used). They are held when the order is made and "
+                        "come back if it is never paid or is refunded.")
         s["PriceTicket"] = _obj({
-            "category": text, "label": text, "price_bani": bani,
+            "category": text, "label": text, "price_bani": _t("integer", "What is paid for this ticket.", minimum=0),
+            "points_bani": _t("integer", "What points paid of this ticket (price quote; 0 otherwise).", minimum=0),
             "category_bani": _t("integer", "The category's price before the member price and the seat.", minimum=0),
             "surcharge_bani": _t("integer", "The seat's difference to a standard seat (VIP surcharge), added."),
             "member": _t("boolean", "This ticket got the member price."), "requires_id_check": yes,
@@ -1679,12 +1691,18 @@ def _add_extra_schemas(s: dict, extra: set) -> None:
             "event_id": ident, "tickets": _t("array", items=_ref("PriceTicket")), "subtotal_bani": bani,
             "buyer_fee_bani": bani, "total_bani": bani,
             "member": _nullable_obj({"tier": text, "applied": num, "left": num},
-                                    description="With a `member_token`: how many tickets got the member price.")})
+                                    description="With a `member_token`: how many tickets got the member price."),
+            "points": _ref("PricePoints")})
         co["categories"] = _t("array", "Events with a price card: one category key per ticket (`qty` of them; with "
                                        "seats, the n-th belongs to the n-th seat). Without it every ticket is the "
                                        "default category.", minItems=1, maxItems=engine.MAX_QTY, items=text)
         co["member_token"] = _t("string", "From `verifyMemberCheck`: member prices on at most `max_tickets` tickets. A "
                                           "bad or expired token is `400 member_token`.")
+        co["use_points"] = _t("boolean", "With `member_token`: pay part or all of the tickets with the member's points "
+                                         "(as `quotePrices` shows them).")
+        order["points"] = _t("object", "Checkout with `use_points` only: the points the order holds or spent.",
+                             properties={"used": num, "bani": bani,
+                                         "status": _t("string", enum=["held", "spent", "released", "returned"])})
         order["ticket_prices"] = _t("array", "Checkout with `categories` or `member_token` only: each ticket's "
                                              "category and price.", items=_ref("PriceTicket"))
     if "startMemberCheck" in extra:
@@ -1696,7 +1714,10 @@ def _add_extra_schemas(s: dict, extra: set) -> None:
         s["MemberVerify"] = _obj({
             "member_token": _t("string", "Send it as `member_token` (price quote, checkout). Only at this venue."),
             "expires_in": _t("integer", "Seconds.", minimum=1), "tier": text, "tier_name": text,
-            "max_tickets": num, "left": _t("integer", "Member-price tickets still allowed at this event.", minimum=0)})
+            "max_tickets": num, "left": _t("integer", "Member-price tickets still allowed at this event.", minimum=0),
+            "points": _t("integer", "The member's points.", minimum=0),
+            "points_value_bani": _t("integer", "What 100 points are worth here, in bani (0: they cannot pay).",
+                                    minimum=0)})
         err["left"] = _t("integer", "Only with `code_wrong`: tries left.", minimum=0)
     if "getOrderLinks" in extra:
         s["OrderLinks"] = _obj({
@@ -2529,17 +2550,21 @@ def _extra_operations(app, ex: Examples, d: dict, extra: set) -> None:
             "The price of tickets by category before checkout, nothing is held: `categories` (one key per ticket) "
             "and, for an event with numbered seats, `seats` (the n-th category belongs to the n-th seat; a VIP seat "
             "adds its surcharge, shown in `surcharge_bani`). With a `member_token` the member price applies to at "
-            "most the programme's number of tickets, where it saves most. Errors: `400 bad_input` (an unknown "
+            "most the programme's number of tickets, where it saves most; with `use_points` too, the member's points "
+            "pay what they can (`points`). Errors: `400 bad_input` (an unknown "
             "category, counts that do not match, an event without a card), `400 member_token` (a bad or expired "
             "token). Rate limited per IP address.", [event_id, *invite],
             _body("PriceQuoteRequest", {"categories": ["adult", "student"]}),
             {"200": _ok("The price.", "PriceQuote", {
                 "event_id": ex.EVENT_ID, "tickets": [
-                    {"category": "adult", "label": "Adult", "price_bani": ex.PRICE, "category_bani": ex.PRICE,
-                     "surcharge_bani": 0, "member": False, "requires_id_check": False, "seat": None},
-                    {"category": "student", "label": "Student", "price_bani": 2200, "category_bani": 2200,
-                     "surcharge_bani": 0, "member": False, "requires_id_check": True, "seat": None}],
-                "subtotal_bani": q.subtotal, "buyer_fee_bani": q.buyer_fee, "total_bani": q.total, "member": None}),
+                    {"category": "adult", "label": "Adult", "price_bani": ex.PRICE, "points_bani": 0,
+                     "category_bani": ex.PRICE, "surcharge_bani": 0, "member": False, "requires_id_check": False,
+                     "seat": None},
+                    {"category": "student", "label": "Student", "price_bani": 2200, "points_bani": 0,
+                     "category_bani": 2200, "surcharge_bani": 0, "member": False, "requires_id_check": True,
+                     "seat": None}],
+                "subtotal_bani": q.subtotal, "buyer_fee_bani": q.buyer_fee, "total_bani": q.total, "member": None,
+                "points": None}),
              "400": bad, "404": notfound, "413": big, "415": media, "429": limited})
     if "startMemberCheck" in extra:
         d["startMemberCheck"] = (
@@ -2558,7 +2583,7 @@ def _extra_operations(app, ex: Examples, d: dict, extra: set) -> None:
             "address.", [event_id, *invite], _body("MemberVerifyRequest", {"challenge_id": challenge, "code": "123456"}),
             {"200": _ok("The member token.", "MemberVerify", {
                 "member_token": "EXAMPLE_MEMBER_TOKEN_NOT_REAL", "expires_in": 1800, "tier": "gold",
-                "tier_name": "Gold", "max_tickets": 2, "left": 2}),
+                "tier_name": "Gold", "max_tickets": 2, "left": 2, "points": 120, "points_value_bani": 100}),
              "400": err("code_wrong", "price.mem_err_code", "A wrong, expired or used-up code (`code_wrong` with "
                         "`left`, `code_expired`, `code_attempts`), or a malformed code (`bad_input`).", {"left": 2},
                         left=2),
@@ -2593,8 +2618,10 @@ def _extra_operations(app, ex: Examples, d: dict, extra: set) -> None:
         notes.append("**Ticket categories.** For an event with a price card, `categories` gives each ticket its category "
                      "(see `listEventPrices`), for example `\"qty\": 2, \"categories\": [\"adult\", \"student\"]`; "
                      "without it every ticket is the default category. `member_token` (from `verifyMemberCheck`) "
-                     "applies the member price (`400 member_token` when it is bad or expired). The answer lists "
-                     "`ticket_prices`. Categories do not combine with `lines` (`400 bad_input`).")
+                     "applies the member price (`400 member_token` when it is bad or expired), and `use_points: "
+                     "true` lets the member's points pay what they can (`400 bad_input` without a member or where the "
+                     "venue takes no points). The answer lists `ticket_prices` (and `points`). Categories do not "
+                     "combine with `lines` (`400 bad_input`).")
     if "consent" in extra:
         notes.append("**News from the venue.** `marketing_email` / `marketing_sms` (only JSON `true`) are the two "
                      "optional boxes, with `consent_version` and `consent_lang` of the wording shown; they are stored "

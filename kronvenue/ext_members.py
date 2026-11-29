@@ -4,7 +4,7 @@ kronvenue/price_rules.py inside the engine's checkout transaction.
 
 Venue (header X-Venue-Key; PERSONAL DATA: another venue's member is always 'not found')
   GET/PUT  /api/members/program        tiers (names, order, member price per category, thresholds), cap per order,
-                                       points per RON, automatic upgrade
+                                       points per RON, automatic upgrade, points_value_bani (what 100 points pay)
   GET/POST /api/members                ?q= (card, e-mail or name) &tier= &active= &limit= &offset=
   GET/PATCH /api/members/{id}          email, name, tier, active (false = deactivated: no member price, no code)
   POST     /api/members/import         {csv, dry_run}: every row is checked first; with any error nothing is written
@@ -12,7 +12,11 @@ Venue (header X-Venue-Key; PERSONAL DATA: another venue's member is always 'not 
   Page: /members
 Buyer (on an event page of the venue)
   POST /api/public/events/{id}/member/start   {card_number, email} -> {challenge_id}; the 6-digit code goes to the outbox
-  POST /api/public/events/{id}/member/verify  {challenge_id, code} -> {member_token, tier, max_tickets, left}
+  POST /api/public/events/{id}/member/verify  {challenge_id, code} -> {member_token, tier, max_tickets, left, points,
+                                                points_value_bani}
+The door till (a POS device login, see kronvenue/ext_pos.py): the same code check, for the device's venue
+  POST /api/pos/member/start   {card_number, email} -> {challenge_id}
+  POST /api/pos/member/verify  {challenge_id, code} -> {member_token, tier, tier_name, points, points_value_bani}
 """
 from __future__ import annotations
 
@@ -264,6 +268,23 @@ class Members:
         self.rl_start_ip.check(req.ip)
         self.rl_start_ip.add(req.ip)
         ev = self._event(req, event_id)
+        return self._start(req, ev["venue_id"])
+
+    def _pos_venue(self, req) -> str:
+        """The venue of the till device that is signed in (401 otherwise)."""
+        pos = getattr(self.app, "_pos_ext", None)
+        if pos is None:
+            raise ApiError(404, "not_found")
+        return pos.staff(req)["venue_id"]
+
+    def api_pos_start(self, req):
+        vid = self._pos_venue(req)
+        self.rl_start_ip.check(req.ip)
+        self.rl_start_ip.add(req.ip)
+        return self._start(req, vid)
+
+    def _start(self, req, venue_id: str):
+        ev = {"venue_id": venue_id}
         b = req.json()
         try:
             card = members.clean_card_number(b.get("card_number"))
@@ -310,6 +331,28 @@ class Members:
         self.rl_verify_ip.check(req.ip)
         self.rl_verify_ip.add(req.ip)
         ev = self._event(req, event_id)
+        res, prog, m, tier = self._verify(req, ev["venue_id"])
+        c = self.conn()
+        used = self.engine.prices.member_used(c, ev["id"], m["id"], self.now_s()) if self.engine.prices else 0
+        return self._private(json_response({
+            "member_token": res["token"], "expires_in": members.TOKEN_SECONDS, "tier": m["tier"],
+            "tier_name": tier.get(f"name_{req.lang}") or tier["name_ro"], "max_tickets": prog["max_member_tickets"],
+            "left": max(0, prog["max_member_tickets"] - used),
+            "points": max(0, int(m["points"])), "points_value_bani": members.points_value(prog)}))
+
+    def api_pos_verify(self, req):
+        vid = self._pos_venue(req)
+        self.rl_verify_ip.check(req.ip)
+        self.rl_verify_ip.add(req.ip)
+        res, prog, m, tier = self._verify(req, vid)
+        return self._private(json_response({
+            "member_token": res["token"], "expires_in": members.TOKEN_SECONDS, "tier": m["tier"],
+            "tier_name": tier.get(f"name_{req.lang}") or tier["name_ro"], "max_tickets": prog["max_member_tickets"],
+            "points": max(0, int(m["points"])), "points_value_bani": members.points_value(prog)}))
+
+    def _verify(self, req, venue_id: str):
+        """Check the code; (result, programme, member, tier) when right, else the 400 the form shows."""
+        ev = {"venue_id": venue_id}
         b = req.json()
         cid, code = b.get("challenge_id"), b.get("code")
         if not isinstance(cid, str) or not ID_RE.match(cid):
@@ -324,15 +367,10 @@ class Members:
             err = ApiError(400, f"code_{res['reason']}", key, left=res["left"])
             err.extra = {"left": res["left"]}
             raise err
-        c = self.conn()
-        prog = members.program(c, ev["venue_id"])
+        prog = members.program(self.conn(), ev["venue_id"])
         m = res["member"]
         tier = members.tier_of(prog, m["tier"]) or {"name_ro": m["tier"], "name_en": m["tier"]}
-        used = self.engine.prices.member_used(c, ev["id"], m["id"], self.now_s()) if self.engine.prices else 0
-        return self._private(json_response({
-            "member_token": res["token"], "expires_in": members.TOKEN_SECONDS, "tier": m["tier"],
-            "tier_name": tier.get(f"name_{req.lang}") or tier["name_ro"], "max_tickets": prog["max_member_tickets"],
-            "left": max(0, prog["max_member_tickets"] - used)}))
+        return res, prog, m, tier
 
     # ------------------------------------------------------------------ page
     def page_members(self, req):
@@ -391,6 +429,8 @@ _RO = {
     "price.mui_add_tier": "Adaugă nivel", "price.mui_prog_h": "Programul", "price.mui_enabled": "Programul de membri este activ",
     "price.mui_prog_ro": "Numele programului (RO)", "price.mui_prog_en": "Numele programului (EN)",
     "price.mui_cap": "Bilete cu preț de membru per membru și eveniment", "price.mui_ppr": "Puncte pe leu plătit",
+    "price.mui_pval": "Cât valorează 100 de puncte (lei)",
+    "price.mui_pval_hint": "Membrii plătesc biletele cu puncte, online și la casă, la această valoare. Lasă 0 ca punctele să nu se poată folosi la plată. Punctele cheltuite nu scad nivelul membrului.",
     "price.mui_upgrade": "Trecere automată la nivel superior",
     "price.mui_prog_hint": "Limita oprește un membru să cumpere bilete reduse pentru un grup. Punctele se dau la comenzile plătite și se retrag la rambursare.",
     "price.mui_tiers_h": "Niveluri (în ordine, de la cel mai mic)",
@@ -428,6 +468,8 @@ _EN = {
     "price.mui_add_tier": "Add a tier", "price.mui_prog_h": "Programme", "price.mui_enabled": "The member programme is on",
     "price.mui_prog_ro": "Programme name (RO)", "price.mui_prog_en": "Programme name (EN)",
     "price.mui_cap": "Member-price tickets per member and event", "price.mui_ppr": "Points per RON paid",
+    "price.mui_pval": "What 100 points are worth (lei)",
+    "price.mui_pval_hint": "Members pay for tickets with points, online and at the till, at this value. Leave 0 so points cannot be used to pay. Points spent never lower a member's tier.",
     "price.mui_upgrade": "Automatic upgrade",
     "price.mui_prog_hint": "The cap stops one member from buying discounted tickets for a group. Points are given on paid orders and taken back on a refund.",
     "price.mui_tiers_h": "Tiers (in order, lowest first)",
@@ -462,4 +504,6 @@ def routes(app):
         ("PATCH", rf"/api/members/{i}", m.api_patch),
         ("POST", rf"/api/public/events/{i}/member/start", m.api_start),
         ("POST", rf"/api/public/events/{i}/member/verify", m.api_verify),
+        ("POST", r"/api/pos/member/start", m.api_pos_start),
+        ("POST", r"/api/pos/member/verify", m.api_pos_verify),
     ]

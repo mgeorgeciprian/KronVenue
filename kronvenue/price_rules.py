@@ -44,7 +44,7 @@ import sqlite3
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
-from . import db, i18n, validation
+from . import db, i18n, pricing, validation
 from .engine import MAX_QTY, EngineError
 
 FORMATS = ("2D", "3D", "IMAX", "4DX", "live", "other")
@@ -505,6 +505,11 @@ class PricePlan:
     member_tier: str | None = None
     member_applied: int = 0                        # tickets that got the member price
     member_left: int | None = None                 # member-price tickets still allowed for this event before this order
+    venue_id: str = ""
+    points_balance: int | None = None              # the member's spendable points before this order (with a member)
+    points_value: int = 0                          # bani per 100 points at this venue (0: spending is off)
+    points_used: int = 0                           # points that pay part of this order
+    points_bani: int = 0                           # what they take off the tickets
 
 
 def attach(engine) -> "PriceCore":
@@ -527,6 +532,38 @@ def _iso(dt: datetime) -> str:
     return dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
 
+MIN_CARD_BANI = 200     # a card payment below 2.00 RON is refused (Stripe's minimum): points never leave less online
+
+
+def points_discount(subtotal: int, balance: int, value_bani: int, door: bool) -> int:
+    """How many bani of `subtotal` the member's points pay. All of it when the points reach; otherwise as much as they
+    reach, except ONLINE, where what is left to pay by card (with the buyer fee) must be at least MIN_CARD_BANI: then the
+    points pay a little less, or nothing when even the full price is below the minimum. At the door (cash or the
+    venue's own terminal) there is no minimum."""
+    if subtotal <= 0 or balance <= 0 or value_bani <= 0:
+        return 0
+    off = min(subtotal, balance * value_bani // 100)
+    left = subtotal - off
+    if door or left == 0 or pricing.quote_subtotal(left).total >= MIN_CARD_BANI:
+        return off
+    while left < subtotal and pricing.quote_subtotal(left).total < MIN_CARD_BANI:
+        left += 1
+    return subtotal - left if pricing.quote_subtotal(left).total >= MIN_CARD_BANI else 0
+
+
+def spread_discount(prices: list[int], off: int) -> list[int]:
+    """Take `off` bani off the tickets, the dearest first (ties: the earlier ticket), so each ticket's price stays what
+    was really paid for it (the commission and the refund follow it)."""
+    out = list(prices)
+    for i in sorted(range(len(out)), key=lambda i: (-out[i], i)):
+        take = min(out[i], off)
+        out[i] -= take
+        off -= take
+        if off == 0:
+            break
+    return out
+
+
 class PriceCore:
     """What kronvenue/engine.py calls (inside its own transaction) when `Engine.prices` is set. Every method is a no-op or
     returns None for an event without a card, so such an event's orders stay exactly as they were."""
@@ -544,15 +581,16 @@ class PriceCore:
         return list(categories)
 
     @staticmethod
-    def signature(categories, member_id, seat_ids=None) -> str | None:
+    def signature(categories, member_id, seat_ids=None, use_points=False) -> str | None:
         """What a replay of an idempotency key must repeat: the categories (general admission: as a multiset; seats: each
-        seat with its category) and the member. None when neither was given."""
+        seat with its category), the member and whether points pay. None when neither categories nor a member was given."""
         if categories is None and member_id is None:
             return None
         if categories is not None:
             categories = (sorted(categories) if seat_ids is None
                           else sorted(f"{s}={k}" for s, k in zip(seat_ids, categories)))
-        return hashlib.sha256(json.dumps([categories, member_id], separators=(",", ":")).encode()).hexdigest()
+        parts = [categories, member_id] + ([True] if use_points else [])
+        return hashlib.sha256(json.dumps(parts, separators=(",", ":")).encode()).hexdigest()
 
     @staticmethod
     def sig_of(c, order_id: str):
@@ -642,10 +680,17 @@ class PriceCore:
             (event_id, member_id, now_s)).fetchone()[0]
 
     # ------------------------------------------------------------------ pricing an order (inside the engine's transaction)
-    def plan(self, c, ev, n: int, categories, seat_rows, member_id, now: datetime) -> PricePlan | None:
+    def plan(self, c, ev, n: int, categories, seat_rows, member_id, now: datetime, use_points: bool = False,
+             door: bool = False, spent_before: int = 0, member_extra: int = 0) -> PricePlan | None:
         """Price `n` tickets of event row `ev`. None when the event has no card and nothing card-specific was asked (the
         engine then does exactly what it always did). `categories` is None (every ticket gets the default category) or
-        one key per ticket; `seat_rows` the event_seats rows in ticket order, or None; `member_id` a verified member."""
+        one key per ticket; `seat_rows` the event_seats rows in ticket order, or None; `member_id` a verified member.
+        `use_points`: the member's points pay what they can of the tickets (points_discount; `door` is a till sale), the
+        dearest ticket first. The buyer fee and the commission are then on what is really paid.
+        `spent_before` / `member_extra` (quotes only): points and member-price tickets of this event that earlier orders of
+        the same till sale would already hold, so a quote of a sale of several orders matches the sale."""
+        if use_points and member_id is None:
+            raise PriceError("bad_input", "points need a verified member", "price.err_points_member", "use_points")
         found = self.card_for_event(c, ev["id"])
         if found is None:
             if categories is not None or member_id is not None:
@@ -660,8 +705,9 @@ class PriceCore:
                 raise PriceError("bad_input", "unknown ticket category", "price.err_category", "categories", category=k)
         cat_prices = [by_key[k]["price_bani"] for k in keys]
         extra = self.seat_surcharges(c, ev["id"], seat_rows) if seat_rows is not None else [0] * n
-        out = PricePlan(card_id=card_id, member_id=member_id)
+        out = PricePlan(card_id=card_id, member_id=member_id, venue_id=ev["venue_id"])
         member_price: dict[int, int] = {}
+        m = None
         if member_id is not None:
             from . import members
             prog = members.program(c, ev["venue_id"])
@@ -669,7 +715,11 @@ class PriceCore:
             if m is None or not m["active"] or not prog["enabled"]:
                 raise members.MemberError("forbidden", "member not found", "price.mem_err_token")
             out.member_tier = m["tier"]
-            left = max(0, prog["max_member_tickets"] - self.member_used(c, ev["id"], member_id, _iso(now)))
+            out.points_value = members.points_value(prog)
+            out.points_balance = max(0, int(m["points"]) - spent_before)
+            if use_points and out.points_value <= 0:
+                raise PriceError("bad_input", "points cannot be spent at this venue", "price.err_points_off", "use_points")
+            left = max(0, prog["max_member_tickets"] - self.member_used(c, ev["id"], member_id, _iso(now)) - member_extra)
             out.member_left = left
             gains = []
             for i, k in enumerate(keys):
@@ -693,10 +743,21 @@ class PriceCore:
                               "member_tier": out.member_tier if i in member_price else None,
                               "member_id": member_id if i in member_price else None,
                               "surcharge_bani": extra[i], "unit_price_bani": unit})
+        if use_points:
+            from . import members
+            off = points_discount(sum(out.prices), out.points_balance, out.points_value, door)
+            if off > 0:
+                out.points_bani = off
+                out.points_used = members.points_for(out.points_value, off)
+                out.prices = spread_discount(out.prices, off)
+                for it, p in zip(out.items, out.prices):
+                    it["points_bani"] = it["unit_price_bani"] - p
+                    it["unit_price_bani"] = p
         out.subtotal = sum(out.prices)
         return out
 
-    def quote(self, c, ev, categories, seat_ids, member_id, now: datetime) -> PricePlan:
+    def quote(self, c, ev, categories, seat_ids, member_id, now: datetime, use_points: bool = False,
+              door: bool = False, spent_before: int = 0, member_extra: int = 0) -> PricePlan:
         """What the plan would be, nothing held (the buyer's live price). Raises like `plan`; unknown seats are refused."""
         rows = None
         if seat_ids is not None:
@@ -707,7 +768,8 @@ class PriceCore:
                 raise PriceError("bad_input", "unknown seat", "seat.e_unknown", "seats")
             rows = [found[s] for s in seat_ids]
         n = len(seat_ids) if seat_ids is not None else len(categories or [])
-        plan = self.plan(c, ev, n, categories, rows, member_id, now)
+        plan = self.plan(c, ev, n, categories, rows, member_id, now, use_points=use_points, door=door,
+                         spent_before=spent_before, member_extra=member_extra)
         if plan is None:
             raise PriceError("bad_input", "this event has no ticket categories", "price.err_no_card")
         return plan
@@ -722,6 +784,9 @@ class PriceCore:
                       (order_id, seq, it["seat_id"], it["category"], it["label_ro"], it["label_en"], it["id_check"],
                        it["format"], it["band"], it["day_rule"], it["base_bani"], it["category_bani"], it["member_tier"],
                        it["member_id"], it["surcharge_bani"], it["unit_price_bani"]))
+        if plan.points_used > 0:      # the points leave the balance now; they come back if the order is never paid
+            from . import members
+            members.hold_spend(c, plan.venue_id, plan.member_id, order_id, plan.points_used, plan.points_bani, now_s)
 
     # ------------------------------------------------------------------ paying, refunding
     @staticmethod
@@ -735,8 +800,9 @@ class PriceCore:
         return [r[0] for r in rows] if rows else None
 
     def on_paid(self, c, order_id: str, event_id: str, now_s: str) -> None:
-        """Bind each issued ticket to its price row (seats through their claim, general admission in order) and give the
-        member the points of the order (once). Nothing for an order without a price snapshot."""
+        """Bind each issued ticket to its price row (seats through their claim, general admission in order), spend the
+        points that paid part of it and give the member the points of the order (on what was paid, once). Nothing for an
+        order without a price snapshot."""
         meta = c.execute("SELECT * FROM order_price_meta WHERE order_id = ?", (order_id,)).fetchone()
         if meta is None:
             return
@@ -755,15 +821,23 @@ class PriceCore:
             from . import members
             order = c.execute("SELECT o.subtotal_bani, e.venue_id FROM orders o JOIN events e ON e.id = o.event_id "
                               "WHERE o.id = ?", (order_id,)).fetchone()
+            members.settle_spend(c, order_id, now_s)
             members.award(c, order["venue_id"], meta["member_id"], order_id, order["subtotal_bani"], now_s)
 
     @staticmethod
     def on_void(c, order_id: str, now_s: str) -> None:
-        """A paid order was refunded: the member's points of it go back (once)."""
+        """A paid order was refunded: the points it earned are taken back and the points it spent are returned (once)."""
         meta = c.execute("SELECT member_id FROM order_price_meta WHERE order_id = ?", (order_id,)).fetchone()
         if meta is not None and meta["member_id"]:
             from . import members
             members.reverse(c, order_id, now_s)
+            members.return_spend(c, order_id, now_s)
+
+    @staticmethod
+    def on_release(c, order_id: str, now_s: str) -> None:
+        """An unpaid order ended (its hold ran out, the buyer gave up, the venue let it go): the points it held go back."""
+        from . import members
+        members.release_spend(c, order_id, now_s)
 
     # ------------------------------------------------------------------ reading back
     @staticmethod
@@ -890,6 +964,8 @@ _RO = {
     "price.err_category": "Categoria „{category}” nu există pentru acest eveniment.",
     "price.err_no_card": "Acest eveniment nu are categorii de bilete.",
     "price.err_bundle_mix": "Pachetele nu se combină cu categoriile sau cu prețul de membru în aceeași comandă: cumpără pachetul separat.",
+    "price.err_points_member": "Punctele se folosesc doar după identificarea ca membru.",
+    "price.err_points_off": "Această locație nu primește plata cu puncte.",
 }
 
 _EN = {
@@ -928,6 +1004,8 @@ _EN = {
     "price.err_category": "The category \"{category}\" does not exist for this event.",
     "price.err_no_card": "This event has no ticket categories.",
     "price.err_bundle_mix": "Bundles cannot be combined with categories or a member price in one order: buy the bundle on its own.",
+    "price.err_points_member": "Points can only be used after the member check.",
+    "price.err_points_off": "This venue does not take payment in points.",
 }
 
 if "price.cat_adult" not in i18n.RO:      # a reload of this module must not register twice

@@ -622,7 +622,8 @@ class Texts(unittest.TestCase):
 
     def test_migration_mirrors_the_tables(self):
         from kronvenue import members
-        sql = open(os.path.join(ROOT, "migrations", "009_prices.sql"), encoding="utf-8").read()
+        sql = "".join(open(os.path.join(ROOT, "migrations", name), encoding="utf-8").read()
+                      for name in ("009_prices.sql", "020_member_point_spends.sql"))   # 020: points paying for tickets
         for schema in (price_rules.SCHEMA, members.SCHEMA):
             for table in re.findall(r"CREATE TABLE IF NOT EXISTS (\w+)", schema):
                 self.assertIn(f"CREATE TABLE IF NOT EXISTS {table} (", sql)

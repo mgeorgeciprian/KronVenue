@@ -359,9 +359,27 @@ class Prices:
             raise ApiError(400, "bad_input", "price.err_categories", n=len(seats))
         return cats, seats
 
+    @staticmethod
+    def use_points(b: dict) -> bool:
+        v = b.get("use_points", False)
+        if not isinstance(v, bool):
+            raise ApiError(400, "bad_input", "price.v_bool", field="use_points")
+        return v
+
+    @staticmethod
+    def points_view(plan) -> dict | None:
+        """The member's points in a quote: balance before the order, bani per 100 points (0: not spendable here), and
+        what this order would use."""
+        if plan.member_id is None:
+            return None
+        return {"balance": plan.points_balance or 0, "value_bani": plan.points_value, "used": plan.points_used,
+                "bani": plan.points_bani}
+
     def ticket_lines(self, plan, lang: str, seats=None) -> list[dict]:
+        """Each ticket: `price_bani` is what is paid for it, `points_bani` what points paid of it (quotes only)."""
         return [{"category": it["category"], "label": it[f"label_{lang}"] if f"label_{lang}" in it else it["label_ro"],
-                 "price_bani": it["unit_price_bani"], "category_bani": it["category_bani"],
+                 "price_bani": it["unit_price_bani"], "points_bani": it.get("points_bani", 0),
+                 "category_bani": it["category_bani"],
                  "surcharge_bani": it["surcharge_bani"], "member": bool(it["member_tier"]),
                  "requires_id_check": bool(it.get("id_check", it.get("requires_id_check"))), "seat": it["seat_id"]}
                 for it in plan]
@@ -376,22 +394,26 @@ class Prices:
         if cats is None and seats is None:
             raise ApiError(400, "bad_input", "price.err_categories", n=MAX_QTY)
         member = self.member_id(c, ev, b.get("member_token"))
+        pts = self.use_points(b)
         try:
-            plan = self.core.quote(c, ev, cats, seats, member, self.now())
+            plan = self.core.quote(c, ev, cats, seats, member, self.now(), use_points=pts)
         except (PriceError, members.MemberError) as e:
             raise RuleApiError(e) from None
         q = pricing.quote_subtotal(plan.subtotal)
         return json_response({"event_id": ev["id"], "tickets": self.ticket_lines(plan.items, req.lang),
                               "subtotal_bani": q.subtotal, "buyer_fee_bani": q.buyer_fee, "total_bani": q.total,
                               "member": None if member is None else {"tier": plan.member_tier, "applied": plan.member_applied,
-                                                                     "left": plan.member_left}})
+                                                                     "left": plan.member_left},
+                              "points": self.points_view(plan)})
 
     # ------------------------------------------------------------------ checkout
     def checkout(self, req):
-        """POST /api/checkout. A body with `categories` or `member_token` is ours; everything else goes on to the handler that
-        was there before, untouched (on an event with a card the engine still prices it, with the default category)."""
+        """POST /api/checkout. A body with `categories`, `member_token` or `use_points` is ours; everything else goes on to
+        the handler that was there before, untouched (on an event with a card the engine still prices it, with the default
+        category)."""
         body = _peek(req)
-        if body is None or (body.get("categories") is None and body.get("member_token") is None):
+        if body is None or (body.get("categories") is None and body.get("member_token") is None
+                            and body.get("use_points") is None):
             return self.previous_checkout(req)
         if body.get("lines") is not None:
             raise ApiError(400, "bad_input", "price.err_bundle_mix")
@@ -419,17 +441,19 @@ class Prices:
         invite = b.get("invite_token")
         if invite is not None and (not isinstance(invite, str) or len(invite) > 128):
             raise ApiError(400, "bad_input", "api.v_invite")
+        pts = self.use_points(b)
         app.rl["invite_fail"].check(req.ip)
         try:
             ev = self.engine.get_event(event_id, invite)
             app.need_phone(who, ev)
             member = self.member_id(self.conn(), ev, b.get("member_token"))
-            plan = self.core.quote(self.conn(), ev, cats if cats is not None else None, seats, member, self.now()) \
-                if (cats is not None or seats is not None) else None
+            plan = self.core.quote(self.conn(), ev, cats if cats is not None else None, seats, member, self.now(),
+                                   use_points=pts) if (cats is not None or seats is not None) else None
             if plan is not None and plan.subtotal > 0 and app.provider is None:
                 raise ApiError(503, "payments_unavailable", "api.no_payments")     # before holding anything
             order = self.engine.reserve(event_id, who["email"], qty, idem, invite_token=invite, seats=seats,
-                                        buyer_name=who["name"], buyer_phone=who["phone"], categories=cats, member_id=member)
+                                        buyer_name=who["name"], buyer_phone=who["phone"], categories=cats, member_id=member,
+                                        use_points=pts)
         except (PriceError, members.MemberError) as e:
             raise RuleApiError(e) from None
         except EngineError as e:
@@ -453,6 +477,9 @@ class Prices:
         if order.get("seats"):
             view = self._seating.decorate(view, order)
         view["ticket_prices"] = self.ticket_lines(order.get("ticket_prices", []), req.lang)
+        spend = members.spend_of(self.conn(), order["id"])
+        if spend is not None:
+            view["points"] = {"used": spend["points"], "bani": spend["value_bani"], "status": spend["status"]}
         if need is not None:
             bundles._age_keep(need, json.dumps({"order_id": order["id"]}).encode(), req.lang)
         return json_response(view)
@@ -562,6 +589,9 @@ _RO = {
     "price.js_member_on": "Preț de membru {tier}: se aplică la cel mult {n} bilete.",
     "price.js_member_none": "Ai folosit deja prețul de membru pentru acest eveniment.",
     "price.js_member_off": "Renunță la prețul de membru",
+    "price.js_points_use": "Plătește cu punctele: ai {n} puncte, adică {value}.",
+    "price.js_points_line": "Puncte folosite ({n})",
+    "price.js_points_min": "Plata cu cardul are minimum 2,00 lei, așa că punctele acoperă puțin mai puțin.",
 }
 _EN = {
     "price.pick_h": "Ticket types",
@@ -588,6 +618,9 @@ _EN = {
     "price.js_member_on": "{tier} member price: applies to at most {n} tickets.",
     "price.js_member_none": "You have already used the member price for this event.",
     "price.js_member_off": "Drop the member price",
+    "price.js_points_use": "Pay with points: you have {n} points, worth {value}.",
+    "price.js_points_line": "Points used ({n})",
+    "price.js_points_min": "A card payment is at least 2.00 lei, so the points cover a little less.",
 }
 if "price.pick_h" not in i18n.RO:
     i18n.register("price.", _RO, _EN)

@@ -18,6 +18,10 @@ IDENTIFYING A MEMBER AT CHECKOUT, WITHOUT A PASSWORD
 POINTS: `points_per_ron` points per whole RON of the order's ticket subtotal (no buyer fee), once, when the order is paid; a
 refund (Engine.void_order) takes them back once. Automatic upgrade (`upgrade_by` points | spend, over the last 365 days)
 moves a member UP to the highest tier whose threshold is reached; nothing ever moves a member down by itself.
+SPENDING: the venue sets `points_value_bani`, what 100 points are worth in bani (0 = points cannot be spent). A verified
+member may pay part or all of the TICKETS with points, online and at the door (price_rules.plan): the points are held when
+the order is made (member_point_spends, the balance goes down at once), spent when it is paid, given back when the hold
+runs out or the order is cancelled, and returned on a refund. Spending never lowers the progress towards a tier.
 """
 from __future__ import annotations
 
@@ -100,6 +104,19 @@ CREATE TABLE IF NOT EXISTS member_challenges (
   created_at       TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS member_challenges_venue ON member_challenges (venue_id, created_at);
+-- Points paying for an order's tickets: held when the order is made, spent when it is paid, released when the hold ends
+-- unpaid, returned on a refund. `value_bani` is what they took off the tickets.
+CREATE TABLE IF NOT EXISTS member_point_spends (
+  order_id   TEXT PRIMARY KEY,
+  venue_id   TEXT NOT NULL,
+  member_id  TEXT NOT NULL,
+  points     INTEGER NOT NULL CHECK (points > 0),
+  value_bani INTEGER NOT NULL CHECK (value_bani > 0),
+  status     TEXT NOT NULL CHECK (status IN ('held', 'spent', 'released', 'returned')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS member_point_spends_member ON member_point_spends (member_id, created_at);
 """
 
 
@@ -147,7 +164,8 @@ def default_tiers() -> list[dict]:
 
 def default_program() -> dict:
     return {"enabled": True, "name_ro": i18n.tr("ro", "price.mem_prog_name"), "name_en": i18n.tr("en", "price.mem_prog_name"),
-            "tiers": default_tiers(), "max_member_tickets": 2, "points_per_ron": 1, "upgrade_by": "none"}
+            "tiers": default_tiers(), "max_member_tickets": 2, "points_per_ron": 1, "upgrade_by": "none",
+            "points_value_bani": 0}
 
 
 def _rule(raw, field: str):
@@ -159,7 +177,9 @@ def _rule(raw, field: str):
     return {"mode": raw["mode"], "value": _int(raw.get("value"), f"{field}.value", 0, hi)}
 
 
-PROGRAM_KEYS = {"enabled", "name_ro", "name_en", "tiers", "max_member_tickets", "points_per_ron", "upgrade_by"}
+PROGRAM_KEYS = {"enabled", "name_ro", "name_en", "tiers", "max_member_tickets", "points_per_ron", "upgrade_by",
+                "points_value_bani"}
+POINTS_VALUE_MAX = 100_000          # bani per 100 points: at most 1000 lei
 
 
 def clean_program(raw) -> dict:
@@ -184,6 +204,8 @@ def clean_program(raw) -> dict:
         out["max_member_tickets"] = _int(raw["max_member_tickets"], "max_member_tickets", 1, 10)
     if "points_per_ron" in raw:
         out["points_per_ron"] = _int(raw["points_per_ron"], "points_per_ron", 0, 100)
+    if "points_value_bani" in raw:
+        out["points_value_bani"] = _int(raw["points_value_bani"], "points_value_bani", 0, POINTS_VALUE_MAX)
     if "upgrade_by" in raw:
         if raw["upgrade_by"] not in UPGRADE_BY:
             raise _bad("price.mem_v_upgrade", "upgrade_by", ways=", ".join(UPGRADE_BY))
@@ -332,6 +354,60 @@ def reverse(c, order_id: str, now_s: str) -> int:
         return 0
     c.execute("UPDATE members SET points = points - ?, updated_at = ? WHERE id = ?", (earn["points"], now_s, earn["member_id"]))
     return earn["points"]
+
+
+# --------------------------------------------------------------------------- spending points (price_rules calls these)
+def points_value(prog: dict) -> int:
+    """What 100 points are worth in bani (0: spending is off). Older programmes have no such key."""
+    return int(prog.get("points_value_bani") or 0)
+
+
+def points_for(value_bani: int, discount_bani: int) -> int:
+    """The points that pay `discount_bani` when 100 points are worth `value_bani` (rounded up: never a free bani)."""
+    return -(-discount_bani * 100 // value_bani)
+
+
+def hold_spend(c, venue_id: str, member_id: str, order_id: str, points: int, value_bani: int, now_s: str) -> None:
+    c.execute("INSERT INTO member_point_spends (order_id, venue_id, member_id, points, value_bani, status, created_at, "
+              "updated_at) VALUES (?,?,?,?,?,'held',?,?)", (order_id, venue_id, member_id, points, value_bani, now_s, now_s))
+    c.execute("UPDATE members SET points = points - ?, updated_at = ? WHERE id = ?", (points, now_s, member_id))
+
+
+def _move(c, order_id: str, frm: tuple, to: str, delta_sign: int, now_s: str) -> int:
+    row = c.execute("SELECT * FROM member_point_spends WHERE order_id = ?", (order_id,)).fetchone()
+    if row is None or row["status"] not in frm:
+        return 0
+    got = c.execute("UPDATE member_point_spends SET status = ?, updated_at = ? WHERE order_id = ? AND status = ?",
+                    (to, now_s, order_id, row["status"]))
+    if got.rowcount != 1:
+        return 0
+    if delta_sign:
+        c.execute("UPDATE members SET points = points + ?, updated_at = ? WHERE id = ?",
+                  (delta_sign * row["points"], now_s, row["member_id"]))
+    return row["points"]
+
+
+def settle_spend(c, order_id: str, now_s: str) -> int:
+    """The order was paid: held points are spent. Points released meanwhile (a payment after the hold ran out) are taken
+    again, even below zero: the buyer did pay the lower price."""
+    return _move(c, order_id, ("held",), "spent", 0, now_s) or _move(c, order_id, ("released",), "spent", -1, now_s)
+
+
+def release_spend(c, order_id: str, now_s: str) -> int:
+    """The order ended unpaid: its held points go back to the member."""
+    return _move(c, order_id, ("held",), "released", 1, now_s)
+
+
+def return_spend(c, order_id: str, now_s: str) -> int:
+    """The paid order was refunded: the points it spent go back to the member."""
+    return _move(c, order_id, ("spent",), "returned", 1, now_s)
+
+
+def spend_of(c, order_id: str):
+    try:
+        return c.execute("SELECT * FROM member_point_spends WHERE order_id = ?", (order_id,)).fetchone()
+    except sqlite3.OperationalError:
+        return None
 
 
 def window_value(c, member_id: str, by: str, now_s: str) -> int:

@@ -70,6 +70,12 @@
     <h1 id="pay-h">{{pos.pay_h}}</h1>
     <p class="muted">{{pos.pay_due}}</p>
     <p class="big-total" id="pay-total" aria-live="polite"></p>
+    <ul class="pay-lines" id="pay-lines" hidden></ul>
+    <section class="member" id="pay-member" aria-labelledby="pay-member-h" hidden>
+      <h2 id="pay-member-h"></h2>
+      <div id="pay-member-body"></div>
+      <p class="muted" id="pay-member-msg" role="status"></p>
+    </section>
     <div class="admit" id="pay-admit-wrap"><input id="pay-admit" type="checkbox" checked><label for="pay-admit">{{pos.pay_admit}}</label></div>
     <p>{{pos.pay_choose}}</p>
     <div class="methods">

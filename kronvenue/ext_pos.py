@@ -18,7 +18,10 @@ Venue manager (header X-Venue-Key)
   GET        /api/pos/sales/{id}       POST /api/pos/sales/{id}/refund   (refund is venue-authorised only)
 POS staff (header Authorization: Bearer <session>, from a 6-digit device code)
   POST /api/pos/login {venue_id, device_code}   POST /api/pos/logout   GET /api/pos/catalog   GET /api/pos/shift
-  POST /api/pos/sales {idempotency_key, method: card|cash, tickets: [{event_id, qty}], items: [{item_id, qty}]}
+  POST /api/pos/sales {idempotency_key, method: card|cash, tickets: [{event_id, qty, category?}], items: [{item_id, qty}],
+                       admit?, member_token?, use_points?, expected_total_bani?}
+  POST /api/pos/quote {tickets, items, member_token, use_points}  (what a member's sale would cost now; nothing held)
+  POST /api/pos/member/start, /api/pos/member/verify  (ext_members: the member's code, for this venue)
   GET  /api/pos/sales/{id}  (receipt of a sale of the same venue)
 Pages: /pos/ (web/pos/*, the till for staff), /door (the manager's setup: payments, devices; posadmin.js).
 
@@ -36,6 +39,9 @@ How a sale stays safe
      QR cannot be passed to someone else.
   4. Any failure undoes everything (hold released, stock restored, pending row dropped). A sale stuck in 'pending'
      (process died) is undone by the sweeper after STALE_SALE_SECONDS.
+  6. A member checked by code at the till gets the member price, and can pay with points, on the tickets of events with
+     a price card. The till first asks /api/pos/quote (worked out like the sale, order by order) and shows that total;
+     the sale carries it as `expected_total_bani` and takes nothing when it would come to another amount.
 """
 from __future__ import annotations
 
@@ -137,6 +143,20 @@ _RO = {
                              "încă. Folosește cardul.",
     "pos.err_card_unavailable": "Plata cu cardul nu este disponibilă pe acest server.",
     "pos.err_card_declined": "Cardul a fost refuzat. Nu s-a vândut nimic.",
+    "pos.err_total_changed": "Totalul s-a schimbat între timp. Nu s-a vândut nimic: verifică suma nouă și încasează din nou.",
+    "pos.mem_h": "Membru {name}",
+    "pos.mem_q": "Cumpărătorul are card de membru?",
+    "pos.mem_card": "Numărul cardului", "pos.mem_email": "Emailul de pe card",
+    "pos.mem_send": "Trimite codul", "pos.mem_sent": "Dacă datele sunt ale unui membru, codul a plecat la {email}. Cere-i cele 6 cifre.",
+    "pos.mem_code": "Codul de 6 cifre", "pos.mem_verify": "Verifică", "pos.mem_again": "Alt card",
+    "pos.mem_on": "Membru {tier}: {n} puncte.",
+    "pos.mem_points": "Plătește cu punctele (valorează {value})",
+    "pos.mem_off": "Fără membru",
+    "pos.mem_quoting": "Se calculează prețul de membru...",
+    "pos.mem_line_member": "Bilete cu preț de membru: {n}",
+    "pos.mem_line_points": "Puncte folosite: {n} (−{value})",
+    "pos.mem_cats_only": "Prețul de membru și punctele se aplică doar biletelor cu categorii.",
+    "pos.receipt_points": "Plătit cu puncte",
     "pos.err_empty_cart": "Coșul este gol.", "pos.err_bad_cart": "Coșul trimis nu este valid.",
     "pos.err_too_many_lines": "Prea multe linii în coș (maxim {n}).",
     "pos.err_item_unavailable": "Articolul nu mai este disponibil: {name}.",
@@ -362,6 +382,20 @@ _EN = {
                              "Use card.",
     "pos.err_card_unavailable": "Card payments are not available on this server.",
     "pos.err_card_declined": "The card was declined. Nothing was sold.",
+    "pos.err_total_changed": "The total changed meanwhile. Nothing was sold: check the new amount and take the payment again.",
+    "pos.mem_h": "{name} member",
+    "pos.mem_q": "Does the buyer have a member card?",
+    "pos.mem_card": "Card number", "pos.mem_email": "E-mail on the card",
+    "pos.mem_send": "Send the code", "pos.mem_sent": "If these are a member's details, the code went to {email}. Ask for the 6 digits.",
+    "pos.mem_code": "The 6-digit code", "pos.mem_verify": "Check", "pos.mem_again": "Another card",
+    "pos.mem_on": "{tier} member: {n} points.",
+    "pos.mem_points": "Pay with points (worth {value})",
+    "pos.mem_off": "No member",
+    "pos.mem_quoting": "Working out the member price...",
+    "pos.mem_line_member": "Tickets at the member price: {n}",
+    "pos.mem_line_points": "Points used: {n} (−{value})",
+    "pos.mem_cats_only": "The member price and points apply only to tickets with categories.",
+    "pos.receipt_points": "Paid with points",
     "pos.err_empty_cart": "The cart is empty.", "pos.err_bad_cart": "The cart that was sent is not valid.",
     "pos.err_too_many_lines": "Too many lines in the cart (max {n}).",
     "pos.err_item_unavailable": "The item is no longer available: {name}.",
@@ -735,7 +769,10 @@ class Pos:
                     if t.get("category"):           # price cards: the ticket's category (and "check ID")
                         tk["category"] = t["category"]
                     tickets.append(tk)
+        pts = sum(ln.get("points_used", 0) for ln in sale["lines"])
+        pts_bani = sum(ln.get("points_bani", 0) for ln in sale["lines"])
         return {"number": sale["number"], "sale_id": sale["id"], "status": sale["status"], "method": sale["method"],
+                "points": {"used": pts, "bani": pts_bani} if pts else None,
                 "card_terminal": row["payment_ref"] == "terminal",
                 "issued_at": sale["paid_at"] or sale["created_at"], "refunded_at": sale["refunded_at"],
                 "venue": {"name": venue.get("name"), "address": venue.get("address"), "city": venue.get("city"),
@@ -1101,7 +1138,36 @@ class Pos:
             "venue": {"id": vid, "name": venue.get("name")}, "device": {"id": s["device_id"], "name": s["device_name"]},
             "items": items, "events": self.todays_events(vid), "now": self.now_s(),
             "methods": {"card": self.card_kind(vid) is not None, "card_kind": self.card_kind(vid),
-                        "cash": self.cash_enabled(vid), "test_mode": self.app.test_mode()}})
+                        "cash": self.cash_enabled(vid), "test_mode": self.app.test_mode()},
+            "members": self.members_info(vid, req.lang)})
+
+    # ------------------------------------------------------------------ members at the till (ext_members)
+    def members_info(self, venue_id: str, lang: str) -> dict | None:
+        """{name, points}: the venue's member programme is on (points: they can pay); None otherwise."""
+        if getattr(self.app, "_members_ext", None) is None:
+            return None
+        from . import members
+        prog = members.program(self.conn(), venue_id)
+        if not prog["enabled"]:
+            return None
+        return {"name": prog[f"name_{lang}"] or prog["name_ro"], "points": members.points_value(prog) > 0}
+
+    def _member(self, venue_id: str, b: dict) -> tuple[str | None, bool]:
+        """(member id, use points) of a sale or quote body. The member token comes from /api/pos/member/verify."""
+        token, pts = b.get("member_token"), b.get("use_points", False)
+        if not isinstance(pts, bool):
+            raise ApiError(400, "bad_input", "price.v_bool")
+        if token is None:
+            if pts:
+                raise ApiError(400, "bad_input", "price.err_points_member")
+            return None, False
+        if getattr(self.app, "_members_ext", None) is None or not isinstance(token, str) or len(token) > 512:
+            raise ApiError(400, "member_token", "price.mem_err_token")
+        from . import members
+        m = members.member_for_token(self.conn(), venue_id, token, self.now())
+        if m is None:
+            raise ApiError(400, "member_token", "price.mem_err_token")
+        return m["id"], pts
 
     # ------------------------------------------------------------------ sales
     @staticmethod
@@ -1240,8 +1306,10 @@ class Pos:
             c.execute("UPDATE pos_items SET stock = stock + ? WHERE id = ? AND venue_id = ? AND stock IS NOT NULL",
                       (ln["qty"], ln["item_id"], venue_id))
 
-    def _reserve_tickets(self, sale_id, venue_id, ticket_lines, events) -> list[dict]:
-        """Phase 2: sell tickets through the engine (shared stock). Returns the engine orders, in order."""
+    def _reserve_tickets(self, sale_id, venue_id, ticket_lines, events, member_id=None, use_points=False) -> list[dict]:
+        """Phase 2: sell tickets through the engine (shared stock). Returns the engine orders, in order. A verified member
+        gets the member price, and (use_points) pays with points, on the lines of an event with a price card: each order
+        in turn, so the points the earlier ones took are no longer there."""
         orders: list[dict] = []
         n = 0
         for ln in ticket_lines:
@@ -1252,9 +1320,14 @@ class Pos:
                 suffix = "" if n == 0 else f"-{n + 1}"
                 try:
                     extra = {"categories": [ln["ticket_category"]] * chunk} if ln.get("ticket_category") else {}
+                    if extra and member_id is not None:
+                        extra.update(member_id=member_id, use_points=use_points)
                     order = self.engine.reserve(ln["event_id"], f"pos-{sale_id}-{n}@{BUYER_DOMAIN}", chunk,
                                                 f"pos-{sale_id}-{n}", door_sale=True, **extra)
                 except EngineError as e:
+                    if getattr(e, "key", None):     # a price-card or member refusal (price_rules, members): its own text
+                        from .ext_prices import RuleApiError
+                        raise RuleApiError(e) from None
                     title = events[ln["event_id"]]["title"]
                     if e.code == "sold_out":
                         raise ApiError(409, "sold_out", "pos.err_sold_out", title=title) from None
@@ -1270,11 +1343,20 @@ class Pos:
                        "title": events[ln["event_id"]]["title"]}
                 orders.append(rec)
                 ln["orders"].append({"order_id": order["id"], "qty": chunk, "subtotal_bani": order["subtotal_bani"]})
+                if use_points:
+                    self._note_points(ln, order["id"])
                 left -= chunk
                 n += 1
             ln["total_bani"] = sum(o["subtotal_bani"] for o in ln["orders"])  # the engine's own arithmetic
             ln["unit_price_bani"] = ln["total_bani"] // ln["qty"] if ln["qty"] else 0
         return orders
+
+    def _note_points(self, ln: dict, order_id: str) -> None:
+        from . import members
+        spend = members.spend_of(self.conn(), order_id)
+        if spend is not None:
+            ln["points_used"] = ln.get("points_used", 0) + spend["points"]
+            ln["points_bani"] = ln.get("points_bani", 0) + spend["value_bani"]
 
     def _charge_card(self, sale_id: str, total: int, body: dict, venue_id: str) -> str:
         """Approve a card payment through the provider interface and return the payment reference.
@@ -1362,8 +1444,13 @@ class Pos:
         admit = b.get("admit", False)
         if not isinstance(admit, bool):
             raise ApiError(400, "bad_input", "pos.err_bad_cart")
+        expected = b.get("expected_total_bani")
+        if expected is not None and (isinstance(expected, bool) or not isinstance(expected, int) or expected < 0):
+            raise ApiError(400, "bad_input", "pos.err_bad_cart")
         tickets, items = self._parse_cart(b)
-        sig = json.dumps([method, sorted(tickets.items()), sorted(items.items())], separators=(",", ":"))
+        member_id, use_points = self._member(vid, b)
+        sig = json.dumps([method, sorted(tickets.items()), sorted(items.items())]
+                         + ([member_id, use_points] if member_id else []), separators=(",", ":"))
         self.sweep()
         replay = self._replay(did, idem, sig, req.lang)
         if replay is not None:
@@ -1386,8 +1473,11 @@ class Pos:
         orders: list[dict] = []
         card_ref = None
         try:
-            orders = self._reserve_tickets(sale_id, vid, [ln for ln in lines if ln["type"] == "ticket"], events)
+            orders = self._reserve_tickets(sale_id, vid, [ln for ln in lines if ln["type"] == "ticket"], events,
+                                           member_id, use_points)
             total = sum(ln["total_bani"] for ln in lines)
+            if expected is not None and expected != total:   # the till showed another amount: take nothing
+                raise ApiError(409, "total_changed", "pos.err_total_changed")
             with self.tx() as c:  # ids first: if the process dies now, the sweeper can still void these orders
                 c.execute("UPDATE pos_sales SET lines = ?, subtotal_bani = ? WHERE id = ? AND status = 'pending'",
                           (json.dumps(lines, separators=(",", ":")), total, sale_id))
@@ -1418,6 +1508,65 @@ class Pos:
                 except EngineError as e:
                     log.error("pos admit failed: %s", e.code)
         return self.sale_response(row, req.lang, 201)
+
+    def api_quote(self, req):
+        """POST /api/pos/quote {tickets, items, member_token, use_points}: what the sale would cost now, worked out the way
+        the sale works it out (each ticket line in turn, in the same orders, with the member-price tickets and the points
+        of the earlier orders already counted). Nothing is held or taken. The till shows this total and sends it back as
+        `expected_total_bani`: a sale that would come to another amount is refused (pos.err_total_changed)."""
+        s = self.staff(req)
+        vid = s["venue_id"]
+        b = req.json()
+        tickets, items = self._parse_cart(b)
+        member_id, use_points = self._member(vid, b)
+        events = self._resolve_events(vid, tickets)
+        prices = getattr(self.app, "_prices_ext", None)
+        c = self.conn()
+        now = self.now()
+        lines, spent, extra = [], 0, {}
+        for key, qty in tickets.items():
+            line = {"key": key, "qty": qty, "total_bani": 0, "member": 0, "points_used": 0, "points_bani": 0}
+            lines.append(line)
+            if "|" not in key:
+                line["total_bani"] = events[key]["price_bani"] * qty
+                continue
+            self._category_line(key, qty, events)          # the category must still be on the card
+            eid, cat = key.split("|", 1)
+            left = qty
+            while left > 0:
+                chunk = min(ENGINE_ORDER_MAX, left)
+                try:
+                    plan = prices.core.quote(c, events[eid], [cat] * chunk, None, member_id, now, use_points=use_points,
+                                             door=True, spent_before=spent, member_extra=extra.get(eid, 0))
+                except EngineError as e:
+                    if getattr(e, "key", None):
+                        from .ext_prices import RuleApiError
+                        raise RuleApiError(e) from None
+                    raise self.app.from_engine(e) from None
+                spent += plan.points_used
+                extra[eid] = extra.get(eid, 0) + plan.member_applied
+                line["total_bani"] += plan.subtotal
+                line["member"] += plan.member_applied
+                line["points_used"] += plan.points_used
+                line["points_bani"] += plan.points_bani
+                left -= chunk
+        items_bani = 0
+        for item_id, qty in items.items():
+            row = c.execute("SELECT price_bani FROM pos_items WHERE id = ? AND venue_id = ? AND active = 1",
+                            (item_id, vid)).fetchone()
+            if row is None:
+                row = next(iter(self._merch_variants(c, vid, item_id)), None)
+            if row is None:
+                raise ApiError(404, "not_found", "pos.err_nf_item")
+            items_bani += row["price_bani"] * qty
+        out = {"lines": lines, "items_bani": items_bani,
+               "total_bani": items_bani + sum(ln["total_bani"] for ln in lines), "points": None}
+        if member_id is not None:
+            from . import members
+            m = members.member_row(c, vid, member_id)
+            out["points"] = {"balance": max(0, int(m["points"])), "value_bani": members.points_value(members.program(c, vid)),
+                             "used": spent, "bani": sum(ln["points_bani"] for ln in lines)}
+        return json_response(out)
 
     def _reverse_card(self, sale_id: str, ref: str) -> None:
         """A card was approved but the sale then failed: ask the provider to void it if it can; else flag for review."""
@@ -1590,6 +1739,7 @@ def routes(app):
         ("GET", r"/api/pos/catalog", pos.api_catalog),
         ("GET", r"/api/pos/shift", pos.api_shift),
         ("POST", r"/api/pos/sales", pos.api_sale),
+        ("POST", r"/api/pos/quote", pos.api_quote),
         # venue manager
         ("GET", r"/api/pos/sales", pos.api_sales_list),
         ("GET", rf"/api/pos/sales/{i}", pos.api_sale_get),

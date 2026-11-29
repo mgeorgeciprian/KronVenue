@@ -221,6 +221,7 @@
     var nen = h('input', { id: 'pg-en', type: 'text', maxlength: '60', value: prog.name_en });
     var cap = h('input', { id: 'pg-cap', type: 'number', min: '1', max: '10', value: String(prog.max_member_tickets) });
     var ppr = h('input', { id: 'pg-ppr', type: 'number', min: '0', max: '100', value: String(prog.points_per_ron) });
+    var pval = h('input', { id: 'pg-pval', type: 'text', inputmode: 'decimal', maxlength: '8', value: fromUnits(prog.points_value_bani || 0), 'aria-describedby': 'pg-pval-hint' });
     var up = h('select', { id: 'pg-up' });
     [['none', t('price.mui_up_none')], ['points', t('price.mui_up_points')], ['spend', t('price.mui_up_spend')]].forEach(function (o) { up.appendChild(h('option', { value: o[0] }, o[1])); });
     up.value = prog.upgrade_by;
@@ -237,7 +238,9 @@
       h('fieldset', {}, [h('legend', {}, t('price.mui_prog_h')),
         h('div', { 'class': 'pc-check' }, [en, h('label', { 'for': 'pg-enabled' }, t('price.mui_enabled'))]),
         h('div', { 'class': 'pc-member' }, [field('pg-ro', t('price.mui_prog_ro'), nro), field('pg-en', t('price.mui_prog_en'), nen),
-          field('pg-cap', t('price.mui_cap'), cap), field('pg-ppr', t('price.mui_ppr'), ppr), field('pg-up', t('price.mui_upgrade'), up)]),
+          field('pg-cap', t('price.mui_cap'), cap), field('pg-ppr', t('price.mui_ppr'), ppr), field('pg-pval', t('price.mui_pval'), pval),
+          field('pg-up', t('price.mui_upgrade'), up)]),
+        h('p', { 'class': 'hint', id: 'pg-pval-hint' }, t('price.mui_pval_hint')),
         h('p', { 'class': 'hint' }, t('price.mui_prog_hint'))]),
       h('fieldset', {}, [h('legend', {}, t('price.mui_tiers_h')), h('p', { 'class': 'hint' }, t('price.mui_tiers_hint')), ul, h('p', {}, [addTier])]),
       err, h('p', {}, [save])]);
@@ -258,10 +261,13 @@
         tiers.push({ key: li.querySelector('.tk').value.trim(), name_ro: li.querySelector('.tro').value, name_en: li.querySelector('.ten').value,
                      'default': d && !d.bad ? d : null, categories: cats, min_points: parseInt(pts, 10) || 0, min_spend_bani: spend || 0 });
       });
+      var pv = toUnits(pval.value);
+      if (pv === null || pv > 100000) bad = bad || pval;
       if (bad) { err.textContent = t('price.ui_fix_field'); bad.setAttribute('aria-invalid', 'true'); bad.focus(); return; }
       KV.busy(save, true);
       api('/api/members/program', { method: 'PUT', body: { enabled: en.checked, name_ro: nro.value, name_en: nen.value,
-        max_member_tickets: parseInt(cap.value, 10), points_per_ron: parseInt(ppr.value, 10), upgrade_by: up.value, tiers: tiers } }).then(function (r) {
+        max_member_tickets: parseInt(cap.value, 10), points_per_ron: parseInt(ppr.value, 10), points_value_bani: pv,
+        upgrade_by: up.value, tiers: tiers } }).then(function (r) {
         KV.busy(save, false);
         if (!r.ok) { err.textContent = KV.errMsg(r); return; }
         state.prog = r.data; KV.toast(t('price.ui_saved'), 'ok'); drawTiers(); drawList();

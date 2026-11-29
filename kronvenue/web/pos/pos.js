@@ -21,7 +21,10 @@
     tab: 'ticket',
     cart: { ticket: {}, item: {} },
     saleKey: null,     // idempotency key of the sale being paid: kept only across a network failure
-    busy: false
+    busy: false,
+    member: null,      // {token, tier_name, points, value}: a member checked by code for this sale
+    memberPending: null, usePoints: false,
+    quote: null, quoteKey: '', quoting: false
   };
 
   // ------------------------------------------------------------------ helpers
@@ -171,9 +174,14 @@
     renderCart();
   }
 
+  function forgetMember() {
+    state.member = null; state.memberPending = null; state.usePoints = false; state.quote = null; state.quoteKey = '';
+  }
+
   function clearCart() {
     state.cart = { ticket: {}, item: {} };
     state.saleKey = null;
+    forgetMember();
     $('sale-error').textContent = '';
     renderGrid();
     renderCart();
@@ -273,6 +281,134 @@
     $('btn-clear').disabled = lines.length === 0;
   }
 
+  // ------------------------------------------------------------------ member at the till (price cards only)
+  function cartBody() {
+    var body = { tickets: [], items: [] };
+    cartLines().forEach(function (l) {
+      if (l.kind === 'ticket') {
+        var parts = l.id.split('|');
+        body.tickets.push(parts[1] ? { event_id: parts[0], qty: l.qty, category: parts[1] } : { event_id: l.id, qty: l.qty });
+      }
+      else body.items.push({ item_id: l.id, qty: l.qty });
+    });
+    return body;
+  }
+  function catTickets() { return cartLines().some(function (l) { return l.kind === 'ticket' && l.id.indexOf('|') > 0; }); }
+  function memberSay(text) { $('pay-member-msg').textContent = text || ''; }
+  function memField(id, label, attrs) {          /* {box, input}: the inputs are kept, not looked up again by id */
+    var a = { id: id, name: id }; Object.keys(attrs).forEach(function (k) { a[k] = attrs[k]; });
+    var input = h('input', a);
+    return { box: h('div', {}, [h('label', { 'for': id }, label), input]), input: input };
+  }
+  function drawMember() {
+    var box = $('pay-member'), body = $('pay-member-body'), info = state.catalog && state.catalog.members;
+    box.hidden = !info || !catTickets();
+    body.textContent = '';
+    if (box.hidden) return;
+    $('pay-member-h').textContent = t('pos.mem_h', { name: info.name });
+    var mem = state.member;
+    if (mem) {
+      body.appendChild(h('p', { 'class': 'on' }, t('pos.mem_on', { tier: mem.tier_name, n: mem.points })));
+      var worth = Math.floor(mem.points * mem.value / 100);
+      if (info.points && worth > 0) {
+        var cb = h('input', { type: 'checkbox', id: 'pm-points' });
+        cb.checked = state.usePoints;
+        cb.addEventListener('change', function () { state.usePoints = cb.checked; requote(); });
+        body.appendChild(h('div', { 'class': 'tick' }, [cb, h('label', { 'for': 'pm-points' }, t('pos.mem_points', { value: KV.money(worth) }))]));
+      }
+      var off = h('button', { type: 'button', 'class': 'btn small' }, t('pos.mem_off'));
+      off.addEventListener('click', function () { forgetMember(); memberSay(''); drawMember(); requote(); });
+      body.appendChild(h('div', { 'class': 'row' }, [off]));
+      return;
+    }
+    if (!state.memberPending) {
+      body.appendChild(h('p', { 'class': 'muted' }, t('pos.mem_q')));
+      var card = memField('pm-card', t('pos.mem_card'), { type: 'text', autocomplete: 'off', maxlength: '40', spellcheck: 'false', autocapitalize: 'characters' });
+      var mail = memField('pm-email', t('pos.mem_email'), { type: 'email', autocomplete: 'off', maxlength: '254', inputmode: 'email' });
+      body.appendChild(card.box);
+      body.appendChild(mail.box);
+      var send = h('button', { type: 'button', 'class': 'btn' }, t('pos.mem_send'));
+      send.addEventListener('click', function () {
+        send.disabled = true;
+        api('/api/pos/member/start', { method: 'POST', body: { card_number: card.input.value, email: mail.input.value } }).then(function (r) {
+          send.disabled = false;
+          if (r.status === 401) { endSession(t('pos.session_gone')); return; }
+          if (!r.ok) { memberSay(KV.errMsg(r)); return; }
+          state.memberPending = r.data.challenge_id;
+          memberSay(t('pos.mem_sent', { email: r.data.sent_to }));
+          drawMember();
+          var code = document.getElementById('pm-code');
+          if (code) code.focus();
+        });
+      });
+      body.appendChild(h('div', { 'class': 'row' }, [send]));
+      return;
+    }
+    var code = memField('pm-code', t('pos.mem_code'), { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '6', pattern: '[0-9]{6}' });
+    body.appendChild(code.box);
+    var check = h('button', { type: 'button', 'class': 'btn primary' }, t('pos.mem_verify'));
+    var again = h('button', { type: 'button', 'class': 'btn' }, t('pos.mem_again'));
+    check.addEventListener('click', function () {
+      check.disabled = true;
+      api('/api/pos/member/verify', { method: 'POST', body: { challenge_id: state.memberPending, code: code.input.value.trim() } }).then(function (r) {
+        check.disabled = false;
+        if (r.status === 401) { endSession(t('pos.session_gone')); return; }
+        if (!r.ok) {
+          memberSay(KV.errMsg(r));
+          if (r.data && (r.data.error === 'code_expired' || r.data.error === 'code_attempts')) { state.memberPending = null; drawMember(); }
+          return;
+        }
+        state.memberPending = null;
+        state.member = { token: r.data.member_token, tier_name: r.data.tier_name, points: r.data.points || 0, value: r.data.points_value_bani || 0 };
+        state.usePoints = false;
+        memberSay(''); drawMember(); requote();
+      });
+    });
+    again.addEventListener('click', function () { state.memberPending = null; memberSay(''); drawMember(); });
+    body.appendChild(h('div', { 'class': 'row' }, [check, again]));
+  }
+  /* With a member the server prices the sale (member price, points): the total shown is the one the sale must match. */
+  function requote() {
+    var list = $('pay-lines');
+    list.textContent = '';
+    list.hidden = true;
+    if (!state.member) {
+      state.quote = null; state.quoteKey = '';
+      $('pay-total').textContent = KV.money(cartTotal());
+      setPayBusy(false);
+      return;
+    }
+    var body = cartBody();
+    body.member_token = state.member.token;
+    if (state.usePoints) body.use_points = true;
+    var key = JSON.stringify(body);
+    state.quoteKey = key; state.quote = null; state.quoting = true;
+    $('pay-total').textContent = '-';
+    memberSay(t('pos.mem_quoting'));
+    setPayBusy(false);                 /* the methods wait for the price; "back" stays usable */
+    api('/api/pos/quote', { method: 'POST', body: body }).then(function (r) {
+      if (key !== state.quoteKey) return;
+      state.quoting = false;
+      if (r.status === 401) { endSession(t('pos.session_gone')); return; }
+      if (!r.ok) {
+        memberSay(KV.errMsg(r));
+        if (r.data && r.data.error === 'member_token') { forgetMember(); drawMember(); requote(); return; }
+        $('pay-total').textContent = KV.money(cartTotal());
+        setPayBusy(false);
+        return;
+      }
+      memberSay('');
+      state.quote = r.data;
+      $('pay-total').textContent = KV.money(r.data.total_bani);
+      var member = 0; r.data.lines.forEach(function (l) { member += l.member; });
+      if (member) list.appendChild(h('li', {}, t('pos.mem_line_member', { n: member })));
+      if (r.data.points && r.data.points.used) list.appendChild(h('li', {}, t('pos.mem_line_points', { n: r.data.points.used, value: KV.money(r.data.points.bani) })));
+      if (cartLines().some(function (l) { return l.kind === 'ticket' && l.id.indexOf('|') < 0; })) list.appendChild(h('li', {}, t('pos.mem_cats_only')));
+      list.hidden = !list.children.length;
+      setPayBusy(false);
+    });
+  }
+
   // ------------------------------------------------------------------ payment
   function openPay() {
     if (!cartLines().length) return;
@@ -290,13 +426,18 @@
     if (m.card_kind === 'terminal') notes.push(t('pos.pay_terminal_note'));
     else if (m.card && m.test_mode) notes.push(t('pos.pay_test_note'));
     $('pay-note').textContent = notes.join(' ');
+    if (!catTickets()) forgetMember();
+    memberSay('');
+    drawMember();
     show('pay');
+    requote();
   }
 
   function setPayBusy(on) {
     var m = state.catalog ? state.catalog.methods : { card: false, cash: false };
-    $('pay-card').disabled = on || !m.card;
-    $('pay-cash').disabled = on || !m.cash;
+    var block = on || state.quoting || (!!state.member && !state.quote);   /* a member sale waits for its price */
+    $('pay-card').disabled = block || !m.card;
+    $('pay-cash').disabled = block || !m.cash;
     $('pay-back').disabled = on;
   }
 
@@ -309,15 +450,15 @@
     $('pay-error').textContent = '';
     $('pay-status').textContent = t('pos.pay_working');
     if (!state.saleKey) state.saleKey = KV.randomId();
-    var body = { idempotency_key: state.saleKey, method: method, tickets: [], items: [],
-                 admit: !$('pay-admit-wrap').hidden && $('pay-admit').checked };
-    lines.forEach(function (l) {
-      if (l.kind === 'ticket') {
-        var parts = l.id.split('|');
-        body.tickets.push(parts[1] ? { event_id: parts[0], qty: l.qty, category: parts[1] } : { event_id: l.id, qty: l.qty });
-      }
-      else body.items.push({ item_id: l.id, qty: l.qty });
-    });
+    var body = cartBody();
+    body.idempotency_key = state.saleKey;
+    body.method = method;
+    body.admit = !$('pay-admit-wrap').hidden && $('pay-admit').checked;
+    if (state.member) {
+      body.member_token = state.member.token;
+      if (state.usePoints) body.use_points = true;
+      if (state.quote) body.expected_total_bani = state.quote.total_bani;   // the amount on the screen is the one taken
+    }
     api('/api/pos/sales', { method: 'POST', body: body }).then(function (r) {
       state.busy = false;
       setPayBusy(false);
@@ -325,6 +466,7 @@
       if (r.ok) {
         state.saleKey = null;
         state.cart = { ticket: {}, item: {} };
+        forgetMember();
         showReceipt(r.data);
         loadCatalog();
         return;
@@ -333,6 +475,8 @@
       // Only a network failure keeps the key (the sale may have gone through: the retry then returns it).
       if (r.status !== 0) state.saleKey = null;
       $('pay-error').textContent = KV.errMsg(r);
+      if (r.data && r.data.error === 'member_token') { forgetMember(); drawMember(); }
+      if (r.data && (r.data.error === 'total_changed' || r.data.error === 'member_token')) requote();
       loadCatalog();
     });
   }
@@ -388,9 +532,13 @@
       var name = l.type === 'ticket' ? l.title + (l.ticket_category ? ' · ' + (l['category_' + KV.lang] || l.category_ro) : '') : l.name;
       lines.appendChild(h('li', {}, [
         h('span', {}, name + ' × ' + l.qty),
-        h('span', { 'class': 'sum' }, KV.money(l.total_bani))
+        h('span', { 'class': 'sum' }, KV.money(l.total_bani + (l.points_bani || 0)))   /* before the points, shown below */
       ]));
     });
+    if (rc.points) {
+      lines.appendChild(h('li', {}, [h('span', {}, t('pos.receipt_points') + ' (' + rc.points.used + ')'),
+        h('span', { 'class': 'sum' }, '\u2212' + KV.money(rc.points.bani))]));
+    }
     $('receipt-total').textContent = KV.money(rc.total_bani);
     var vat = $('receipt-vat-list');
     vat.textContent = '';
