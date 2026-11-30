@@ -132,7 +132,7 @@ RO = {
     "wiz.next": "Salvează și continuă", "wiz.publish": "Publică evenimentul",
     "wiz.have_key": "Am deja o cheie API", "wiz.use_key": "Folosește cheia",
     "wiz.key_h": "Salvează cheia API acum",
-    "wiz.key_p": "O vezi o singură dată. Fără ea nu poți intra în panou din altă filă sau de pe alt telefon.",
+    "wiz.key_p": "O vezi o singură dată. Fără ea nu poți intra în panou din altă filă sau de pe alt telefon. Din Panou îți poți face oricând una nouă; dacă ai pierdut-o, scrie-ne de pe emailul proprietarului.",
     "wiz.welcome_h": "Primele 2 evenimente cu plată sunt fără comision",
     "wiz.welcome_p": "Publici primele {n} evenimente cu plată fără taxă fixă și fără comision, cu până la {m} de bilete "
                      "fiecare. Evenimentele cu intrare liberă nu costă nimic și nu au limită de bilete. "
@@ -218,6 +218,16 @@ RO = {
     "field.company_tax_id": "Codul fiscal", "field.starts_at": "Data de început", "field.account_ref": "Contul",
     "field.device_id": "ID-ul dispozitivului", "field.idempotency_key": "Cheia de idempotență",
     "field.scanned_at": "Ora scanării", "field.owner_email": "Emailul",
+    # --- the venue's API key (Dashboard, keydash.js)
+    "apikey.h": "Cheia de acces",
+    "apikey.p": "Cu cheia intri în Panou și în celelalte pagini ale localului, iar programele tale apelează API-ul. Fă-ți una nouă dacă cheia a ajuns la cineva care nu trebuie să o aibă sau dacă un telefon cu ea s-a pierdut. Cheia veche nu mai merge din acel moment, nicăieri: în alte file, pe telefoane, în scripturi și în integrări pui cheia nouă.",
+    "apikey.ack": "Înțeleg că cheia de acum nu va mai merge nicăieri.",
+    "apikey.btn": "Fă-mi o cheie nouă",
+    "apikey.need_ack": "Bifează întâi că înțelegi că cheia de acum nu va mai merge.",
+    "apikey.new_h": "Cheia nouă. Salveaz-o acum: o vezi o singură dată.",
+    "apikey.new_p": "În fila aceasta ești deja intrat cu ea. Pune-o într-un manager de parole.",
+    "apikey.done": "Gata: cheia veche nu mai merge.",
+    "apikey.v_confirm": "Trimite confirm: true ca să faci o cheie nouă (cheia de acum nu va mai merge).",
 }
 
 EN = {
@@ -325,7 +335,7 @@ EN = {
     "wiz.next": "Save and continue", "wiz.publish": "Publish the event",
     "wiz.have_key": "I already have an API key", "wiz.use_key": "Use this key",
     "wiz.key_h": "Save your API key now",
-    "wiz.key_p": "You see it once. Without it you cannot open the dashboard from another tab or phone.",
+    "wiz.key_p": "You see it once. Without it you cannot open the dashboard from another tab or phone. You can make a new one from the Dashboard at any time; if you lost it, write to us from the owner's e-mail.",
     "wiz.welcome_h": "Your first 2 paid events carry no commission",
     "wiz.welcome_p": "Publish your first {n} paid events with no flat fee and no commission, up to {m} tickets each. "
                      "Free-entry events cost nothing and have no ticket limit. "
@@ -408,6 +418,15 @@ EN = {
     "field.company_tax_id": "Company tax ID", "field.starts_at": "Start date", "field.account_ref": "Account",
     "field.device_id": "Device ID", "field.idempotency_key": "Idempotency key",
     "field.scanned_at": "Scan time", "field.owner_email": "Email",
+    "apikey.h": "Access key",
+    "apikey.p": "The key opens the Dashboard and the venue's other pages, and your programs call the API with it. Make a new one if the key reached someone who should not have it or a phone with it was lost. The old key stops working at that moment, everywhere: put the new one in other tabs, phones, scripts and integrations.",
+    "apikey.ack": "I understand the current key will stop working everywhere.",
+    "apikey.btn": "Make me a new key",
+    "apikey.need_ack": "First tick that you understand the current key will stop working.",
+    "apikey.new_h": "Your new key. Save it now: you see it only once.",
+    "apikey.new_p": "This tab already uses it. Put it in a password manager.",
+    "apikey.done": "Done: the old key no longer works.",
+    "apikey.v_confirm": "Send confirm: true to make a new key (the current key will stop working).",
 }
 
 STRINGS = {"ro": RO, "en": EN}

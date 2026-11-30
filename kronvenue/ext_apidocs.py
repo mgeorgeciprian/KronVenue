@@ -62,6 +62,7 @@ IDEM_MIN, IDEM_MAX = (int(_m.group(1)), int(_m.group(2))) if _m else (8, 128)
 BASE_OPS = [
     ("createVenue", "POST", "/api/venues", "none"),
     ("getVenue", "GET", "/api/venues/me", "venue"),
+    ("replaceVenueKey", "POST", "/api/venues/me/api-key", "venue"),
     ("saveProfile", "PUT", "/api/venues/me/profile", "venue"),
     ("linkPayout", "POST", "/api/venues/me/payout", "venue"),
     ("getDashboard", "GET", "/api/venues/me/dashboard", "venue"),
@@ -160,7 +161,7 @@ def ops(app) -> list:
 OP_TAG = {
     "createSeatLayout": "Seating", "getSeatLayout": "Seating", "deleteSeatLayout": "Seating",
     "getSeatMap": "Seating", "quoteSeats": "Seating", "cancelOrder": "Orders",
-    "createVenue": "Venue", "getVenue": "Venue", "saveProfile": "Venue", "linkPayout": "Venue",
+    "createVenue": "Venue", "getVenue": "Venue", "replaceVenueKey": "Venue", "saveProfile": "Venue", "linkPayout": "Venue",
     "getDashboard": "Venue", "createEvent": "Events", "publishEvent": "Events", "createDoorCode": "Events",
     "listPublicEvents": "Public events", "getPublicEvent": "Public events", "createCheckout": "Checkout",
     "getOrder": "Orders", "completeTestPayment": "Test mode", "receivePaymentWebhook": "Webhooks",
@@ -267,7 +268,8 @@ _EN = {
     "docs.au_venue_p": "Create a venue with `POST /api/venues` to get the key. Send it as `X-Venue-Key: kv_...` on "
                        "every venue call (profile, payout, events, publish, door code, dashboard). Treat it as an "
                        "opaque string of at most 256 characters. A missing or wrong key gives `401 unauthorized`. "
-                       "There is one key per venue, it cannot be rotated yet and it can do everything the venue can.",
+                       "There is one key per venue and it can do everything the venue can. Replace it with "
+                       "`POST /api/venues/me/api-key` (the old one stops working at once).",
     "docs.au_scanner_h": "Scanner session",
     "docs.au_scanner_p": "Door staff trade the event's 6-digit door code for a session at `POST /api/scanner/login`. "
                          "The session is sent as `Authorization: Bearer SESSION`. It is valid for one event only, "
@@ -515,8 +517,8 @@ _EN = {
                    "customer data on a test server.",
     # --- security
     "docs.se_li1": "Keep `X-Venue-Key` on your server only. Never put it in a web page, mobile app, code repository "
-                   "or log. If it leaks, the venue's events, door codes and reports are exposed, and the key cannot "
-                   "be rotated yet.",
+                   "or log. If it leaks, the venue's events, door codes and reports are exposed: replace it at once "
+                   "(`replaceVenueKey`, or the Dashboard's Access key).",
     "docs.se_li2": "These API calls send no CORS headers, so browsers on other sites cannot call them. Call KronVenue "
                    "from your backend and give your front end only what it needs.",
     "docs.se_li3": "Use HTTPS in production.",
@@ -540,6 +542,7 @@ _EN = {
     "docs.auth_sig": "signature", "docs.auth_test": "none, test mode only",
     "docs.op_createVenue": "Create a venue and get its API key (shown once).",
     "docs.op_getVenue": "Read the venue profile, onboarding state and free-trial counters.",
+    "docs.op_replaceVenueKey": "Replace the venue's API key; the old one stops working at once.",
     "docs.op_saveProfile": "Save name, address, city, capacity and company tax ID.",
     "docs.op_linkPayout": "Link the payout account (any text in test mode, an IBAN on a live server).",
     "docs.op_getDashboard": "Sales totals per event, fees and this month's amount due.",
@@ -580,7 +583,8 @@ _EN = {
                    "cancelling an event and refunding orders (always in full) are done by the venue in its Dashboard, "
                    "not through this documented API. The dashboard call gives totals per event only.",
     "docs.gp_li3": "The public event list has no pagination and one filter only, `city`.",
-    "docs.gp_li4": "API keys do not rotate, and there is no API versioning, no per-key limit and no scoped key.",
+    "docs.gp_li4": "An API key can be replaced but not limited: there is no API versioning, no per-key limit and no "
+                   "scoped key.",
     "docs.gp_li5": "Fees are calculated but not collected, and only a fake payment provider exists. A real "
                    "provider's webhook scheme will be documented when it is chosen.",
     "docs.gp_li6": "Checkout is limited per IP address ({n} calls in {min} minutes, every caller counted): a server "
@@ -778,8 +782,8 @@ _RO = {
     "docs.au_venue_p": "Creezi o locație cu `POST /api/venues` și primești cheia. Trimite-o ca `X-Venue-Key: kv_...` la "
                        "fiecare apel de locație (profil, încasări, evenimente, publicare, cod de ușă, panou). "
                        "Tratează-o ca pe un șir opac de cel mult 256 de caractere. O cheie lipsă sau greșită dă "
-                       "`401 unauthorized`. Există o singură cheie pe locație, încă nu se poate roti și poate face "
-                       "tot ce poate locația.",
+                       "`401 unauthorized`. Există o singură cheie pe locație și poate face tot ce poate locația. O "
+                       "înlocuiești cu `POST /api/venues/me/api-key` (cea veche nu mai merge din acel moment).",
     "docs.au_scanner_h": "Sesiunea scanerului",
     "docs.au_scanner_p": "Personalul de la ușă schimbă codul de ușă de 6 cifre al evenimentului pe o sesiune, la "
                          "`POST /api/scanner/login`. Sesiunea se trimite ca `Authorization: Bearer SESIUNE`. Este "
@@ -1040,7 +1044,7 @@ _RO = {
                    "pune date reale ale clienților pe un server de test.",
     "docs.se_li1": "Ține `X-Venue-Key` doar pe serverul tău. Nu o pune niciodată într-o pagină web, aplicație "
                    "mobilă, depozit de cod sau jurnal. Dacă se scurge, evenimentele, codurile de ușă și rapoartele "
-                   "locației sunt expuse, iar cheia încă nu se poate roti.",
+                   "locației sunt expuse: înlocuiește-o imediat (`replaceVenueKey` sau „Cheia de acces” din Panou).",
     "docs.se_li2": "Aceste apeluri API nu trimit antete CORS, deci browserele de pe alte site-uri nu le pot apela. "
                    "Apelează KronVenue din backend-ul tău și dă front-end-ului doar ce are nevoie.",
     "docs.se_li3": "Folosește HTTPS în producție.",
@@ -1064,6 +1068,7 @@ _RO = {
     "docs.auth_sig": "semnătură", "docs.auth_test": "fără, doar în mod test",
     "docs.op_createVenue": "Creează o locație și primește cheia API (afișată o singură dată).",
     "docs.op_getVenue": "Citește profilul locației, starea înscrierii și contoarele perioadei gratuite.",
+    "docs.op_replaceVenueKey": "Înlocuiește cheia API a locației; cea veche nu mai merge din acel moment.",
     "docs.op_saveProfile": "Salvează numele, adresa, orașul, capacitatea și codul fiscal.",
     "docs.op_linkPayout": "Leagă contul de încasări (orice text în mod test, un IBAN pe un server real).",
     "docs.op_getDashboard": "Totaluri de vânzări pe eveniment, taxe și suma de plată a lunii.",
@@ -1105,8 +1110,8 @@ _RO = {
                    "(mereu integrală) le face localul din Panou, nu prin acest API documentat. Panoul dă doar totaluri "
                    "pe eveniment.",
     "docs.gp_li3": "Lista publică de evenimente nu are paginare și are un singur filtru, `city`.",
-    "docs.gp_li4": "Cheile API nu se rotesc și nu există versionare a API-ului, limite pe cheie sau chei cu drepturi "
-                   "limitate.",
+    "docs.gp_li4": "O cheie API se poate înlocui, dar nu se poate limita: nu există versionare a API-ului, limite pe "
+                   "cheie sau chei cu drepturi limitate.",
     "docs.gp_li5": "Taxele se calculează, dar nu se încasează, și există doar un furnizor de plăți fals. Schema "
                    "webhook-ului unui furnizor real va fi documentată când se alege furnizorul.",
     "docs.gp_li6": "Plata este limitată pe adresă IP ({n} apeluri în {min} minute, se numără toți apelanții): un "
@@ -1946,7 +1951,11 @@ def _base_schemas() -> dict:
         "CreateVenueRequest": _obj({"owner_email": _t("string", "Must be unique.", format="email",
                                                       maxLength=EMAIL_MAX)}),
         "CreateVenueResponse": _obj({"venue_id": ident, "api_key": _t("string", "Shown once. Only its hash is "
-                                                                       "stored; it cannot be recovered or rotated.")}),
+                                                                       "stored: it cannot be recovered, only replaced "
+                                                                       "(`replaceVenueKey`).")}),
+        "NewKeyRequest": _obj({"confirm": _t("boolean", "Must be `true`: the key you send stops working.", enum=[True])}),
+        "NewKey": _obj({"venue_id": ident, "api_key": _t("string", "The new key, shown once. Only its hash is stored."),
+                        "changed_at": _ref("Timestamp")}),
         "ProfileRequest": _obj({
             "name": _t("string", minLength=1, maxLength=NAME_MAX), "address": _t("string", minLength=1,
                                                                                maxLength=ADDRESS_MAX),
@@ -2175,6 +2184,14 @@ def _paths(app, ex: Examples) -> dict:
             "The venue behind the key: profile, onboarding state (`active` means it can publish) and the free-trial "
             "counters.", [], None,
             {"200": _ok("The venue.", "Venue", ex.venue()), "401": unauth_k, "429": limited}),
+        "replaceVenueKey": (
+            "Replaces the venue's API key: the key you send stops working **at once**, everywhere (other tabs, phones, "
+            "scripts, integrations), and the answer holds the new one, shown once. Use it when the key may have leaked. "
+            "A venue that lost its key asks the platform from the owner's e-mail. At most 5 new keys per venue per hour "
+            "(`429 rate_limited`).", [], _body("NewKeyRequest", {"confirm": True}),
+            {"200": _ok("The new key.", "NewKey", {"venue_id": ex.VENUE_ID, "api_key": ex.KEY,
+                                                    "changed_at": "2030-03-10T12:00:00.000000Z"}),
+             "400": bad, "401": unauth_k, "413": big, "415": media, "429": limited}),
         "saveProfile": (
             "Saves the venue profile. The company tax ID must be unique (one free trial per company). With profile "
             "and payout done the venue becomes `active`.", [], _body("ProfileRequest", {

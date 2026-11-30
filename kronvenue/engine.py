@@ -124,6 +124,16 @@ class _RateLimiter:
             self._fails.pop(key, None)
 
 
+def new_venue_key(c, venue_id: str, by: str, now_s: str) -> str:
+    """Inside a transaction: replace the venue's API key (`by` 'venue' from the Dashboard, 'admin' for a lost key: scripts/
+    admin.py new-venue-key). The old key stops working at once. Returns the new key; only its hash is stored."""
+    key = "kv_" + secrets.token_urlsafe(32)
+    if c.execute("UPDATE venues SET api_key_hash = ? WHERE id = ?", (_sha256(key), venue_id)).rowcount != 1:
+        raise EngineError("not_found", "venue not found")
+    c.execute("INSERT INTO venue_key_changes (venue_id, changed_at, changed_by) VALUES (?, ?, ?)", (venue_id, now_s, by))
+    return key
+
+
 class Engine:
     def __init__(self, db_path: str, master_secret: bytes, clock=time.time):
         if not isinstance(master_secret, (bytes, bytearray)) or len(master_secret) < 8:
@@ -283,6 +293,15 @@ class Engine:
         except sqlite3.IntegrityError:
             raise EngineError("bad_input", "this email is already registered") from None
         return {"venue_id": venue_id, "api_key": api_key}
+
+    def rotate_venue_key(self, venue_id) -> dict:
+        """A new API key for the venue, asked for with the current one (the Dashboard). The old key stops working at
+        once, everywhere: other tabs and phones, scripts, integrations. Returns {venue_id, api_key, changed_at}; the key
+        is shown once, only its hash is kept."""
+        with self._tx() as c:
+            now_s = _iso(self._now())
+            key = new_venue_key(c, str(venue_id), "venue", now_s)
+        return {"venue_id": str(venue_id), "api_key": key, "changed_at": now_s}
 
     def authenticate_venue(self, api_key: str) -> str | None:
         if not isinstance(api_key, str) or not api_key or len(api_key) > 256:

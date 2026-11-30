@@ -1507,7 +1507,7 @@ class KnownLimits(Docs):
             self.assertIn(str(ext_apidocs.sync_practical_limit()), sec)
             self.assertIn(str(api.MAX_BODY // 1024), sec)
         en = self.page("en")
-        for needle in ("No outbound webhooks", "pagination", "do not rotate", "per IP address", "body limit",
+        for needle in ("No outbound webhooks", "pagination", "can be replaced but not limited", "per IP address", "body limit",
                        "Nothing here is a promise or a date"):
             self.assertIn(needle, en)
         self.assertIn('id="gaps-h">Known limits<', en)
@@ -1521,9 +1521,13 @@ class KnownLimits(Docs):
         listed = self.req("GET", "/api/public/events?page=1&limit=1&offset=1&per_page=1").json()["events"]
         self.assertEqual(len(listed), 3)
         self.assertEqual(len(self.req("GET", "/api/public/events?city=Cluj-Napoca").json()["events"]), 3)
-        # keys do not rotate: there is no route that makes a new key for an existing venue
-        self.assertFalse([r for r in self.app.routes if r[0] in ("POST", "PUT") and re.search(r"key|token|rotate", r[1].pattern)
-                          and r[1].pattern.startswith("/api/venues")])
+        # a key can be replaced (the old one stops at once), but it has no scope and no limit of its own
+        new = self.req("POST", "/api/venues/me/api-key", headers={"X-Venue-Key": key}, body={"confirm": True})
+        self.assertEqual(new.status, 200, new.text)
+        self.assertEqual(self.req("GET", "/api/venues/me", headers={"X-Venue-Key": key}).status, 401)
+        self.assertEqual(self.req("GET", "/api/venues/me/dashboard",
+                                  headers={"X-Venue-Key": new.json()["api_key"]}).status, 200, "the new key does everything")
+        key = new.json()["api_key"]
         # per-IP checkout limit: every caller behind one address shares it
         small = api.create_app(self.engine, env={"KRONVENUE_ENV": "test"}, provider=self.provider,
                                outbox_dir=self.outbox, limits={"checkout": (3, 600), "venue_create": (1000, 3600)})

@@ -178,6 +178,16 @@ CREATE TABLE IF NOT EXISTS payment_exceptions (
 );
 CREATE INDEX IF NOT EXISTS payment_exceptions_order ON payment_exceptions (order_id);
 CREATE INDEX IF NOT EXISTS payment_exceptions_open ON payment_exceptions (created_at) WHERE status = 'open';
+
+-- When a venue's API key was replaced (a new key from the Dashboard, or by the operator for a lost one): the old key
+-- stopped working at that moment. No key or hash is kept here. Mirrored for PostgreSQL in migrations/022_venue_key_changes.sql.
+CREATE TABLE IF NOT EXISTS venue_key_changes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  venue_id   TEXT NOT NULL REFERENCES venues(id),
+  changed_at TEXT NOT NULL,
+  changed_by TEXT NOT NULL CHECK (changed_by IN ('venue', 'admin'))
+);
+CREATE INDEX IF NOT EXISTS venue_key_changes_venue ON venue_key_changes (venue_id, changed_at);
 """
 
 

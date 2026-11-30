@@ -265,7 +265,7 @@ class App:
         self.provider = provider
         self.webhook_hooks: list = []  # callables (parsed webhook event) run after each verified webhook (ext_stripe)
         lim = {"venue_create": (10, 3600), "login_fail": (10, 600), "auth_fail": (20, 600),
-               "invite_fail": (10, 600), "checkout": (60, 600)}
+               "invite_fail": (10, 600), "checkout": (60, 600), "key_change": (5, 3600)}
         lim.update(limits or {})
         self.rl = {name: RateLimiter(n, w) for name, (n, w) in lim.items()}
         self._ev_cache: dict[str, dict] = {}
@@ -318,6 +318,7 @@ class App:
             # --- REST contract
             ("POST", r"/api/venues", self.api_create_venue),
             ("GET", r"/api/venues/me", self.api_venue_me),
+            ("POST", r"/api/venues/me/api-key", self.api_new_key),
             ("PUT", r"/api/venues/me/profile", self.api_profile),
             ("POST", r"/api/venues/me/payout", self.api_payout),
             ("GET", r"/api/venues/me/dashboard", self.api_dashboard),
@@ -753,6 +754,21 @@ class App:
     def api_venue_me(self, req):
         vid = self.venue_id(req)
         return json_response(self.venue_view(self.engine.get_venue(vid)))
+
+    def api_new_key(self, req):
+        """POST /api/venues/me/api-key {confirm: true}: a new key for the venue; the one sent stops working at once."""
+        vid = self.venue_id(req)
+        if req.json().get("confirm") is not True:
+            err = ApiError(400, "bad_input", "apikey.v_confirm")
+            err.extra = {"field": "confirm"}
+            raise err
+        self.rl["key_change"].check(vid)
+        self.rl["key_change"].add(vid)
+        res = self.engine.rotate_venue_key(vid)
+        log.info("venue api key replaced from the dashboard: venue=%s", vid)
+        resp = json_response(res)
+        resp.set("Cache-Control", "no-store")
+        return resp
 
     def api_profile(self, req):
         vid = self.venue_id(req)

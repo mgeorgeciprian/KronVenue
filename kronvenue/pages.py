@@ -639,10 +639,23 @@ def dashboard_page(lang: str) -> str:
       <button class="btn" type="button" id="exp-items">{L(lang, 'export.items')}</button></div>
     <p class="msg" id="exp-msg" role="status"></p>
   </section>
+  <section class="card" id="key-box" aria-labelledby="kb-h">
+    <h2 id="kb-h">{L(lang, 'apikey.h')}</h2>
+    <p class="hint">{L(lang, 'apikey.p')}</p>
+    <div class="field check"><input id="kb-ack" type="checkbox" aria-describedby="kb-msg"><label for="kb-ack">{L(lang, 'apikey.ack')}</label></div>
+    <p><button class="btn" type="button" id="kb-btn">{L(lang, 'apikey.btn')}</button></p>
+    <div class="note" id="kb-new" hidden>
+      <p><strong>{L(lang, 'apikey.new_h')}</strong></p>
+      <p><output id="kb-val" class="mono"></output></p>
+      <p><button type="button" class="btn" id="kb-copy">{L(lang, 'common.copy')}</button></p>
+      <p class="hint">{L(lang, 'apikey.new_p')}</p>
+    </div>
+    <p class="msg" id="kb-msg" role="status"></p>
+  </section>
 </div>
 <p class="error" id="board-err" role="alert"></p>
 """
-    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js", "consentdash.js", "pricesdash.js", "legaldash.js",
+    return layout(lang, tr(lang, "dash.h"), body, scripts=("dashboard.js", "imagemgr.js", "bundlesdash.js", "consentdash.js", "pricesdash.js", "legaldash.js", "keydash.js",
                                                          "refundsdash.js", "exportdash.js", "editdash.js"),
                   noindex=True, page="dashboard", styles=("prices.css",))
 

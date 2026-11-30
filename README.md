@@ -104,7 +104,7 @@ on a server, follow `docs/DEPLOY.md` (`sudo bash deploy/setup.sh --domain exampl
   buyer is e-mailed) or marks it resolved (`ext_payissues.py`). A second payment with the order's own `psp_ref` (a provider
   sending two event types for one payment) is treated as the same payment. The `/admin` page does not list them yet.
 - **Abuse limits** are in memory per process; rotating emails or IPs can still hoard holds (needs email verification or a captcha).
-- **Door code is 6 digits** and unlocks the event key; no way yet to rotate `key_version` for a lost phone. API keys never rotate.
+- **Door code is 6 digits** and unlocks the event key; no way yet to rotate `key_version` for a lost phone. A venue's API key can be replaced (Dashboard, `POST /api/venues/me/api-key`; a lost one by the operator, `scripts/admin.py new-venue-key`), but it has no scope or limit of its own.
 - **Offline scanners** can admit the same ticket twice until they sync; conflicts show afterwards.
 - **API:** no outbound webhooks to venues (only the platform owner's CRM gets them, `docs/ADMIN-API.md`), the event edit call (`PATCH /api/events/{id}`, used by the Dashboard) is not in the OpenAPI file, no pagination, checkout limit is per IP, scanner sync body limit ~680 scans.
 - A ticket already scanned keeps its place after a POS refund.

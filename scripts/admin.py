@@ -7,6 +7,11 @@ kronvenue/pricing.py, BRAND_PLAN_MONTHLY_BANI) is turned on and off here by an o
     python scripts/admin.py [--db PATH] list [--json]
     python scripts/admin.py [--db PATH] grant VENUE --months N --yes [--note TEXT]
     python scripts/admin.py [--db PATH] revoke VENUE --yes [--note TEXT]
+    python scripts/admin.py [--db PATH] new-venue-key VENUE --yes
+
+new-venue-key is for a venue that LOST its API key (with the key, the venue makes a new one itself, in the Dashboard):
+check first that the request comes from the owner's e-mail address, then give the new key to the owner over a channel
+you trust. The old key stops working at once. The key is printed once; only its hash is stored.
 
 Platform admins, API tokens and CRM webhooks (kronvenue/admin_cli.py, docs/ADMIN-API.md): create-superuser,
 create-support, list-users, disable-user, create-token, list-tokens, revoke-token, add-webhook, list-webhooks,
@@ -40,7 +45,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 
-from kronvenue import admin_cli, pricing, whitelabel  # noqa: E402
+from kronvenue import admin_auth, admin_cli, engine, pricing, whitelabel  # noqa: E402
 
 DIRECTORY_TOOL = HERE / "directory_admin.py"
 
@@ -114,6 +119,26 @@ def cmd_revoke(args, out) -> int:
     return 0
 
 
+def cmd_new_venue_key(args, out) -> int:
+    """a new API key for a venue that lost its own (the old key stops working)"""
+    conn = admin_auth.open_db(args.db, write=False)
+    try:
+        venue = whitelabel.find_venue(conn, args.venue)
+        if not args.yes:
+            out.write(f"Would give {_who(venue)} a new API key: the current one stops working at once, in every tab, "
+                      "phone, script and integration.\n"
+                      "Check first that the request came from the owner's e-mail. Nothing changed. Run again with --yes.\n")
+            return 2
+        with admin_auth.transaction(conn):
+            key = engine.new_venue_key(conn, venue["id"], "admin", admin_auth.iso(time.time()))
+    finally:
+        conn.close()
+    out.write(f"New API key for {_who(venue)} (the old one no longer works):\n\n    {key}\n\n"
+              "It is shown only now: give it to the owner over a channel you trust, then clear this screen. "
+              "The owner can replace it in the Dashboard at any time.\n")
+    return 0
+
+
 # --------------------------------------------------------------------------- arguments of each command
 
 def args_list(p: argparse.ArgumentParser) -> None:
@@ -133,17 +158,24 @@ def args_revoke(p: argparse.ArgumentParser) -> None:
     p.add_argument("--note", help="why (kept with the plan, never shown publicly)")
 
 
+def args_new_venue_key(p: argparse.ArgumentParser) -> None:
+    p.add_argument("venue", help="venue id or owner email")
+    p.add_argument("--yes", action="store_true", help="confirm: without it nothing is written")
+
+
 # subcommand -> function(args, out) -> exit code. Anything not in here goes to scripts/directory_admin.py.
 COMMANDS = {
     "list": cmd_list,
     "grant": cmd_grant,
     "revoke": cmd_revoke,
+    "new-venue-key": cmd_new_venue_key,
 }
 # subcommand -> function(parser) that declares its arguments (a command without arguments needs no entry)
 ARGUMENTS = {
     "list": args_list,
     "grant": args_grant,
     "revoke": args_revoke,
+    "new-venue-key": args_new_venue_key,
 }
 COMMANDS.update(admin_cli.COMMANDS)      # platform admins, tokens and webhooks
 ARGUMENTS.update(admin_cli.ARGUMENTS)

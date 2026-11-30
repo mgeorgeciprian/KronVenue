@@ -258,6 +258,18 @@ bash /srv/kronvenue/deploy/kv scripts/admin.py create-superuser --email adresa-t
 Tokenul pentru Nova Kronsoft îl creezi la fel (`create-token`, vezi `docs/ADMIN-API.md`). Tokenul apare o singură
 dată: îl pui direct în setările CRM-ului, nu îl trimiți pe chat sau pe email.
 
+**Cheia pierdută a unui local.** Cu cheia, localul își face singur una nouă din Panou („Cheia de acces”). Dacă a
+pierdut-o, îți scrie de pe emailul proprietarului. Răspunzi la acel email, ca să știi că e el, apoi:
+
+```bash
+sudo bash /srv/kronvenue/deploy/kv scripts/admin.py new-venue-key proprietar@example.com
+sudo bash /srv/kronvenue/deploy/kv scripts/admin.py new-venue-key proprietar@example.com --yes
+```
+
+Prima comandă doar arată ce s-ar întâmpla. A doua face cheia nouă și o afișează o singură dată. Cheia veche nu mai
+merge din acel moment. I-o dai proprietarului pe un canal sigur (la telefon sau în persoană; pe email doar dacă nu
+se poate altfel), apoi ștergi ecranul.
+
 ## Pasul 11. Monitorizarea
 
 Un serviciu gratuit de tip „uptime monitor” (de exemplu UptimeRobot) care verifică `https://kronvenue.ro/healthz` la

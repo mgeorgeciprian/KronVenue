@@ -429,8 +429,9 @@ class AdminScript(WLCase):
         self.assertEqual(admin.subcommand(["--db", "x.sqlite", "--json", "list"]), "list")
         # the venue commands, plus the platform-admin ones of kronvenue/admin_cli.py (tests/test_admin.py); none of them
         # may hide a directory subcommand
-        self.assertTrue({"list", "grant", "revoke"} <= set(admin.COMMANDS))
-        self.assertEqual(set(admin.COMMANDS) - {"list", "grant", "revoke"}, set(admin_cli.COMMANDS))
+        own = {"list", "grant", "revoke", "new-venue-key"}             # new-venue-key: a lost venue key (tests/test_venue_key.py)
+        self.assertTrue(own <= set(admin.COMMANDS))
+        self.assertEqual(set(admin.COMMANDS) - own, set(admin_cli.COMMANDS))
         self.assertFalse(set(admin.COMMANDS) & {"show", "approve", "unpublish", "reject", "sources", "enable", "disable",
                                                 "set-terms", "takedown"})
         # the real tool, end to end, on this database: an unknown article is "not found" (its exit code 1)
